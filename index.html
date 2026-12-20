@@ -125,7 +125,7 @@
 <div class="wrap">
 
   <div id="topbar" class="hidden">
-    <div class="brand"><h1>♞ Supa Chess</h1></div>
+    <div class="brand"><h1>♞ Claudes Chess</h1></div>
     <div class="me">
       <div id="tbUser" title="Edit profile"></div>
       <button id="profBtn" class="sm">Profile</button>
@@ -137,13 +137,13 @@
   <div id="setup" class="card hidden">
     <h3>One-time database setup</h3>
     <p class="muted small" style="margin:6px 0 0">
-      Run this script <b>once</b> in your Supabase dashboard → <b>SQL Editor → New query → Run</b>. It's safe to re-run.
+      Run this script <b>once</b> in your Claude dashboard → <b>SQL Editor → New query → Run</b>. It's safe to re-run.
       It creates accounts/profiles, friends, matchmaking, ELO and the games table.
     </p>
     <p class="muted small" style="margin:6px 0 0">
       Also: for instant sign-up, turn off <b>Authentication → Sign In / Providers → Email → "Confirm email"</b>.
     </p>
-<pre id="sql">-- ============ Supa Chess setup (safe to re-run) ============
+<pre id="sql">-- ============ Claude Chess setup (safe to re-run) ============
 
 -- ---------- profiles ----------
 create table if not exists public.profiles (
