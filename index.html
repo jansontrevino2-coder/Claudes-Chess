@@ -1,0 +1,1372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Supa Chess</title>
+<style>
+  :root{
+    --bg:#1b1a17; --panel:#262522; --panel2:#2f2e2a; --text:#ecebe6; --muted:#9a978d;
+    --accent:#7fa650; --accent2:#5d8a35; --danger:#c85450; --gold:#f0c040;
+    --light:#ecd9b0; --dark:#b58863;
+    --bs:min(94vw, 76vh, 620px);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.45 system-ui,-apple-system,Segoe UI,Roboto,sans-serif}
+  body{min-height:100vh;padding:16px}
+  h1{font-size:22px;margin:0;letter-spacing:.3px}
+  h3{margin:0 0 6px;font-size:17px}
+  h4{margin:14px 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted)}
+  .wrap{max-width:1040px;margin:0 auto}
+  .card{background:var(--panel);border-radius:12px;padding:16px;margin-bottom:14px}
+  .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  button,select,input{font:inherit}
+  button{background:var(--panel2);color:var(--text);border:1px solid #3d3b36;border-radius:8px;padding:8px 14px;cursor:pointer}
+  button:hover{background:#3a3934}
+  button.primary{background:var(--accent);border-color:var(--accent2);color:#10170a;font-weight:600}
+  button.primary:hover{background:#8fb860}
+  button.danger{background:transparent;border-color:var(--danger);color:var(--danger)}
+  button.danger:hover{background:rgba(200,84,80,.15)}
+  button.sm{padding:4px 10px;font-size:13px}
+  button:disabled{opacity:.45;cursor:not-allowed}
+  input,select{background:#1d1c1a;color:var(--text);border:1px solid #3d3b36;border-radius:8px;padding:8px 10px}
+  input.wide{width:100%}
+  label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
+  label.chk{display:flex;gap:6px;align-items:center;margin:0;color:var(--text)}
+  pre{background:#161513;border-radius:8px;padding:12px;overflow:auto;font-size:12px;margin:8px 0;max-height:300px}
+  code{background:#161513;padding:1px 5px;border-radius:4px}
+  .hidden{display:none!important}
+  .muted{color:var(--muted)}
+  .small{font-size:13px}
+  .err{color:var(--danger)} .ok{color:var(--accent)}
+  a{color:#9cc873}
+
+  /* top bar */
+  #topbar{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px}
+  .brand{display:flex;align-items:baseline;gap:10px}
+  .me{display:flex;align-items:center;gap:10px}
+  #tbUser{display:flex;align-items:center;gap:10px;cursor:pointer}
+  .av{display:inline-flex;align-items:center;justify-content:center;border-radius:50%;object-fit:cover;color:#fff;font-weight:700;flex:none;overflow:hidden;line-height:1}
+
+  /* auth */
+  .authcard{max-width:420px;margin:30px auto}
+  .tabs{display:flex;gap:6px;margin-bottom:6px}
+  .tab{flex:1}
+  .tab.on{background:var(--accent);border-color:var(--accent2);color:#10170a;font-weight:600}
+
+  /* lobby */
+  .lgrid{display:grid;grid-template-columns:1.1fr 1fr;gap:14px}
+  @media(max-width:760px){.lgrid{grid-template-columns:1fr}}
+  .opt{background:var(--panel2);border-radius:10px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+  .opt p{margin:0}
+  .frow{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid #33322e}
+  .frow:last-child{border-bottom:0}
+  .fmain{flex:1;min-width:0}
+  .fmain b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fbtns{display:flex;gap:6px}
+  .online{color:var(--accent)}
+  .lrow{display:flex;align-items:center;gap:10px;padding:5px 0}
+  .lrow .rank{width:22px;text-align:right;color:var(--muted);font-variant-numeric:tabular-nums}
+  .lrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .lrow.mine{background:rgba(127,166,80,.15);border-radius:8px;padding-left:6px;padding-right:6px}
+  .lrow .elo{font-weight:700;font-variant-numeric:tabular-nums}
+
+  /* game */
+  #game{display:flex;gap:18px;flex-wrap:wrap;justify-content:center;align-items:flex-start}
+  .boardcol{width:var(--bs)}
+  .player{display:flex;justify-content:space-between;align-items:center;padding:6px 4px;min-height:44px;gap:8px}
+  .player .who{display:flex;align-items:center;gap:10px;min-width:0}
+  .player .name{font-weight:600}
+  .player .sub{font-size:12px;color:var(--muted)}
+  .delta.up{color:var(--accent)} .delta.down{color:var(--danger)}
+  .captured{font-size:18px;letter-spacing:-2px;color:var(--muted)}
+  #board{width:var(--bs);height:var(--bs);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;user-select:none;touch-action:manipulation}
+  .sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
+  .sq.l{background:var(--light)} .sq.d{background:var(--dark)}
+  .sq.last::before{content:"";position:absolute;inset:0;background:rgba(255,220,60,.38)}
+  .sq.sel::before{content:"";position:absolute;inset:0;background:rgba(80,160,255,.5)}
+  .sq.chk::before{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(255,40,40,.85) 0%,rgba(255,40,40,0) 70%)}
+  .sq.tgt::after{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(20,80,20,.35)}
+  .sq.tgt.cap::after{width:88%;height:88%;background:transparent;border:5px solid rgba(20,80,20,.35)}
+  .pc{position:relative;z-index:1;font-size:calc(var(--bs) / 8 * .82);line-height:1;pointer-events:none}
+  .pc.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000,0 1px 1px #000}
+  .pc.b{color:#161616;text-shadow:0 0 1px rgba(255,255,255,.5)}
+  .coord{position:absolute;font-size:calc(var(--bs) / 8 * .16);font-weight:700;z-index:2;pointer-events:none;opacity:.85}
+  .coord.r{top:2px;left:3px} .coord.f{bottom:1px;right:3px}
+  .sq.l .coord{color:var(--dark)} .sq.d .coord{color:var(--light)}
+
+  .side{width:min(94vw,300px);display:flex;flex-direction:column;gap:12px}
+  #status{font-weight:600;font-size:16px}
+  #status.over{color:var(--gold)}
+  #moves{height:230px;overflow:auto;background:#1d1c1a;border-radius:8px;padding:8px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+  #moves .mv{display:grid;grid-template-columns:34px 1fr 1fr;gap:4px;padding:1px 0}
+  #moves .n{color:var(--muted)}
+  #moves .cur{background:#3c4a2a;border-radius:3px}
+  .codebox{margin-top:12px;background:#1d1c1a;border:1px dashed #4b4a44;border-radius:10px;padding:12px;text-align:center}
+  .code{font:700 38px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:8px;margin:6px 0 10px;color:var(--gold);padding-left:8px}
+
+  /* modals */
+  .modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:50;padding:12px}
+  .modal .box{background:var(--panel);padding:18px;border-radius:12px;text-align:center;max-height:94vh;overflow:auto}
+  .modal .box.wide{width:min(94vw,440px);text-align:left}
+  .promo{display:flex;gap:8px;margin-top:10px}
+  .promo button{font-size:44px;padding:4px 14px;line-height:1.1}
+  .promo .pc{position:static;font-size:44px;pointer-events:none}
+  .emojis,.colors{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
+  .emojis button{font-size:20px;padding:4px 8px;line-height:1.2}
+  .colors button{width:28px;height:28px;border-radius:50%;padding:0;border:2px solid transparent}
+  .colors button.on,.emojis button.on{outline:2px solid var(--gold)}
+  .stats{display:flex;gap:14px;margin:12px 0;flex-wrap:wrap}
+  .stats div{background:var(--panel2);border-radius:8px;padding:8px 12px;text-align:center}
+  .stats b{display:block;font-size:18px}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <div id="topbar" class="hidden">
+    <div class="brand"><h1>♞ Supa Chess</h1></div>
+    <div class="me">
+      <div id="tbUser" title="Edit profile"></div>
+      <button id="profBtn" class="sm">Profile</button>
+      <button id="signOutBtn" class="sm">Sign out</button>
+    </div>
+  </div>
+
+  <!-- Setup (only shown if the database isn't ready yet) -->
+  <div id="setup" class="card hidden">
+    <h3>One-time database setup</h3>
+    <p class="muted small" style="margin:6px 0 0">
+      Run this script <b>once</b> in your Supabase dashboard → <b>SQL Editor → New query → Run</b>. It's safe to re-run.
+      It creates accounts/profiles, friends, matchmaking, ELO and the games table.
+    </p>
+    <p class="muted small" style="margin:6px 0 0">
+      Also: for instant sign-up, turn off <b>Authentication → Sign In / Providers → Email → "Confirm email"</b>.
+    </p>
+<pre id="sql">-- ============ Supa Chess setup (safe to re-run) ============
+
+-- ---------- profiles ----------
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users(id) on delete cascade,
+  username    text not null,
+  username_lc text generated always as (lower(username)) stored,
+  avatar      text,
+  elo         int  not null default 1200,
+  wins        int  not null default 0,
+  losses      int  not null default 0,
+  draws       int  not null default 0,
+  created_at  timestamptz not null default now(),
+  constraint username_fmt check (username ~ '^[A-Za-z0-9_]{3,16}$'),
+  constraint avatar_size  check (avatar is null or char_length(avatar) &lt; 40000)
+);
+create unique index if not exists profiles_username_lc_idx on public.profiles(username_lc);
+
+alter table public.profiles enable row level security;
+drop policy if exists profiles_select on public.profiles;
+create policy profiles_select on public.profiles for select to anon, authenticated using (true);
+drop policy if exists profiles_update on public.profiles;
+create policy profiles_update on public.profiles for update to authenticated
+  using (id = auth.uid()) with check (id = auth.uid());
+-- players may only edit their username + avatar; ELO/stats are written by the server functions below
+revoke insert, update, delete on public.profiles from anon, authenticated;
+grant update (username, avatar) on public.profiles to authenticated;
+
+-- auto-create a profile when someone signs up
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare uname text := new.raw_user_meta_data-&gt;&gt;'username';
+begin
+  if uname is null or uname !~ '^[A-Za-z0-9_]{3,16}$' then
+    uname := 'user' || substr(md5(new.id::text), 1, 8);
+  end if;
+  begin
+    insert into public.profiles(id, username) values (new.id, uname);
+  exception when unique_violation then
+    insert into public.profiles(id, username) values (new.id, 'user' || substr(md5(new.id::text), 1, 8));
+  end;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+insert into public.profiles(id, username)
+  select id, 'user' || substr(md5(id::text), 1, 8) from auth.users on conflict do nothing;
+
+-- ---------- friends ----------
+create table if not exists public.friendships (
+  id         bigint generated always as identity primary key,
+  requester  uuid not null references auth.users(id) on delete cascade,
+  addressee  uuid not null references auth.users(id) on delete cascade,
+  status     text not null default 'pending' check (status in ('pending','accepted')),
+  created_at timestamptz not null default now(),
+  unique (requester, addressee),
+  check (requester &lt;&gt; addressee)
+);
+alter table public.friendships enable row level security;
+drop policy if exists fr_select on public.friendships;
+create policy fr_select on public.friendships for select to authenticated
+  using (auth.uid() in (requester, addressee));
+drop policy if exists fr_insert on public.friendships;
+create policy fr_insert on public.friendships for insert to authenticated
+  with check (requester = auth.uid() and status = 'pending');
+drop policy if exists fr_update on public.friendships;
+create policy fr_update on public.friendships for update to authenticated
+  using (addressee = auth.uid()) with check (addressee = auth.uid() and status = 'accepted');
+drop policy if exists fr_delete on public.friendships;
+create policy fr_delete on public.friendships for delete to authenticated
+  using (auth.uid() in (requester, addressee));
+
+-- ---------- matchmaking queue (only touched through functions) ----------
+create table if not exists public.queue (
+  user_id    uuid primary key references auth.users(id) on delete cascade,
+  elo        int not null,
+  game_id    text,
+  created_at timestamptz not null default now()
+);
+alter table public.queue enable row level security;
+
+-- ---------- games ----------
+create table if not exists public.games (
+  id         text primary key,
+  moves      jsonb not null default '[]'::jsonb,
+  ply        int   not null default 0,
+  host       text,
+  white      text,
+  black      text,
+  result     text,
+  reason     text,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+alter table public.games add column if not exists host text;
+alter table public.games add column if not exists invited text;
+alter table public.games add column if not exists rated boolean not null default false;
+alter table public.games add column if not exists elo_applied boolean not null default false;
+alter table public.games add column if not exists white_delta int;
+alter table public.games add column if not exists black_delta int;
+
+alter table public.games enable row level security;
+drop policy if exists games_select on public.games;
+drop policy if exists games_insert on public.games;
+drop policy if exists games_update on public.games;
+drop policy if exists games_sel on public.games;
+drop policy if exists games_ins on public.games;
+drop policy if exists games_upd on public.games;
+create policy games_sel on public.games for select to authenticated using (true);
+create policy games_ins on public.games for insert to authenticated
+  with check (auth.uid()::text in (white, black));
+create policy games_upd on public.games for update to authenticated
+  using (
+    auth.uid()::text in (white, black)
+    or ((white is null or black is null) and (invited is null or invited = auth.uid()::text))
+  )
+  with check (auth.uid()::text in (white, black));
+
+do $$ begin
+  if not exists (select 1 from pg_publication_tables
+                 where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'games') then
+    alter publication supabase_realtime add table public.games;
+  end if;
+end $$;
+
+-- ---------- random matchmaking ----------
+create or replace function public.find_match() returns text
+language plpgsql security definer set search_path = public as $$
+declare
+  me uuid := auth.uid();
+  my_elo int; opp public.queue; mine public.queue; gid text; w uuid; b uuid;
+begin
+  if me is null then raise exception 'not signed in'; end if;
+  perform pg_advisory_xact_lock(727201);
+  delete from public.queue where created_at &lt; now() - interval '20 seconds';
+  select * into mine from public.queue where user_id = me;
+  if found and mine.game_id is not null then
+    delete from public.queue where user_id = me;
+    return mine.game_id;
+  end if;
+  select elo into my_elo from public.profiles where id = me;
+  select * into opp from public.queue
+    where user_id &lt;&gt; me and game_id is null
+    order by abs(elo - my_elo), created_at limit 1;
+  if found then
+    gid := upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6));
+    if random() &lt; 0.5 then w := opp.user_id; b := me; else w := me; b := opp.user_id; end if;
+    insert into public.games(id, host, white, black, rated) values (gid, w::text, w::text, b::text, true);
+    update public.queue set game_id = gid where user_id = opp.user_id;
+    delete from public.queue where user_id = me;
+    return gid;
+  end if;
+  insert into public.queue(user_id, elo, game_id, created_at) values (me, my_elo, null, now())
+    on conflict (user_id) do update set created_at = now(), elo = excluded.elo, game_id = null;
+  return null;
+end $$;
+
+create or replace function public.leave_queue() returns void
+language sql security definer set search_path = public as $$
+  delete from public.queue where user_id = auth.uid();
+$$;
+
+-- ---------- ELO ----------
+create or replace function public.finish_game(gid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  g public.games; wp public.profiles; bp public.profiles;
+  sw numeric; ew numeric; kw int; kb int; dw int; db int;
+begin
+  select * into g from public.games where id = gid for update;
+  if not found or g.result is null or g.elo_applied or not g.rated then return; end if;
+  if g.white is null or g.black is null then return; end if;
+  if auth.uid() is null or auth.uid()::text not in (g.white, g.black) then return; end if;
+  select * into wp from public.profiles where id = g.white::uuid for update;
+  select * into bp from public.profiles where id = g.black::uuid for update;
+  sw := case g.result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
+  ew := 1 / (1 + power(10, (bp.elo - wp.elo) / 400.0));
+  kw := case when wp.wins + wp.losses + wp.draws &lt; 20 then 40 else 24 end;
+  kb := case when bp.wins + bp.losses + bp.draws &lt; 20 then 40 else 24 end;
+  dw := round(kw * (sw - ew));
+  db := round(kb * ((1 - sw) - (1 - ew)));
+  update public.profiles set elo = greatest(100, elo + dw),
+    wins   = wins   + case when sw = 1   then 1 else 0 end,
+    losses = losses + case when sw = 0   then 1 else 0 end,
+    draws  = draws  + case when sw = 0.5 then 1 else 0 end
+    where id = wp.id;
+  update public.profiles set elo = greatest(100, elo + db),
+    wins   = wins   + case when sw = 0   then 1 else 0 end,
+    losses = losses + case when sw = 1   then 1 else 0 end,
+    draws  = draws  + case when sw = 0.5 then 1 else 0 end
+    where id = bp.id;
+  update public.games set elo_applied = true, white_delta = dw, black_delta = db where id = gid;
+end $$;
+
+revoke all on function public.find_match()     from public, anon;
+revoke all on function public.leave_queue()    from public, anon;
+revoke all on function public.finish_game(text) from public, anon;
+grant execute on function public.find_match()     to authenticated;
+grant execute on function public.leave_queue()    to authenticated;
+grant execute on function public.finish_game(text) to authenticated;</pre>
+    <div class="row">
+      <button id="copySql">Copy SQL</button>
+    </div>
+    <div id="cfgFields">
+      <label>Project URL</label>
+      <input id="sbUrl" class="wide" placeholder="https://xxxxxxxx.supabase.co">
+      <label>Anon / publishable key</label>
+      <input id="sbKey" class="wide" placeholder="sb_publishable_...">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <button id="saveCfg" class="primary">Check again</button>
+      <button id="localBtn2">Play locally for now</button>
+      <span id="cfgMsg" class="small"></span>
+    </div>
+  </div>
+
+  <!-- Sign in / create account -->
+  <div id="auth" class="card authcard hidden">
+    <div style="text-align:center;margin-bottom:10px"><h1>♞ Supa Chess</h1><div class="muted small">Sign in to play online, add friends and climb the ladder.</div></div>
+    <div class="tabs">
+      <button id="tabIn" class="tab on">Sign in</button>
+      <button id="tabUp" class="tab">Create account</button>
+    </div>
+    <div id="upOnly" class="hidden">
+      <label>Username (3–16 letters, numbers or _)</label>
+      <input id="auUser" class="wide" maxlength="16" autocomplete="username">
+    </div>
+    <label>Email</label>
+    <input id="auEmail" type="email" class="wide" autocomplete="email">
+    <label>Password</label>
+    <input id="auPass" type="password" class="wide" autocomplete="current-password">
+    <div class="row" style="margin-top:14px">
+      <button id="auGo" class="primary">Sign in</button>
+      <button id="auLocal">Play locally instead</button>
+    </div>
+    <p id="auMsg" class="small err" style="margin-bottom:0"></p>
+  </div>
+
+  <!-- Lobby -->
+  <div id="lobby" class="hidden">
+    <div class="lgrid">
+      <div>
+        <div class="card" style="margin-bottom:14px">
+          <b>Play online</b>
+          <div class="opt">
+            <h3>Random match</h3>
+            <p class="muted small">Get paired with another player near your ELO. Always rated.</p>
+            <button id="qmBtn" class="primary">Find opponent</button>
+            <div id="qmInfo" class="small muted"></div>
+          </div>
+          <div class="opt">
+            <h3>Host a game</h3>
+            <p class="muted small">Create a game and give the code to a friend.</p>
+            <div class="row">
+              <select id="colorPick">
+                <option value="random">Random color</option>
+                <option value="w">I play White</option>
+                <option value="b">I play Black</option>
+              </select>
+              <label class="chk"><input type="checkbox" id="ratedChk"> Rated</label>
+            </div>
+            <button id="createBtn" class="primary">Host game</button>
+          </div>
+          <div class="opt">
+            <h3>Join with a code</h3>
+            <div class="row">
+              <input id="joinCode" placeholder="CODE" maxlength="12" autocomplete="off" style="width:140px;text-transform:uppercase;letter-spacing:3px;font-weight:700;text-align:center">
+              <button id="joinBtn" class="primary">Join</button>
+            </div>
+          </div>
+          <div class="row" style="margin-top:14px">
+            <button id="localBtn">Play locally (one screen)</button>
+          </div>
+          <p id="lobbyMsg" class="small err" style="margin-bottom:0"></p>
+        </div>
+        <div class="card">
+          <b>🏆 Top players</b>
+          <div id="board10" style="margin-top:8px"></div>
+        </div>
+      </div>
+      <div>
+        <div class="card">
+          <b>Friends</b>
+          <div class="row" style="margin-top:10px;flex-wrap:nowrap">
+            <input id="friendName" class="wide" placeholder="Add friend by username" maxlength="16">
+            <button id="friendAdd" class="primary">Add</button>
+          </div>
+          <div id="socialMsg" class="small" style="margin-top:6px"></div>
+          <div id="social"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game -->
+  <div id="game" class="hidden">
+    <div class="boardcol">
+      <div class="player" id="topPlayer"></div>
+      <div id="board"></div>
+      <div class="player" id="botPlayer"></div>
+    </div>
+    <div class="side">
+      <div class="card" style="margin:0">
+        <div id="status"></div>
+        <div id="meta" class="small muted" style="margin-top:4px"></div>
+        <div id="invite" class="codebox hidden">
+          <div class="muted small" id="inviteLbl">Give this code to your opponent</div>
+          <div id="codeBig" class="code"></div>
+          <div class="row" style="justify-content:center">
+            <button id="copyCode" class="primary">Copy code</button>
+            <button id="copyLink">Copy link</button>
+          </div>
+        </div>
+      </div>
+      <div class="card" style="margin:0">
+        <div id="moves"></div>
+      </div>
+      <div class="row">
+        <button id="flipBtn">⇅ Flip</button>
+        <button id="addOppBtn" class="hidden">＋ Add friend</button>
+        <button id="resignBtn" class="danger">Resign</button>
+        <button id="leaveBtn">Leave</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="promoModal" class="modal hidden"><div class="box"><b>Promote to</b><div class="promo" id="promoBtns"></div></div></div>
+
+<div id="profModal" class="modal hidden">
+  <div class="box wide">
+    <h3>Your profile</h3>
+    <div class="row" style="margin:10px 0">
+      <div id="profAvatar"></div>
+      <label class="small" style="margin:0"><span class="muted">Photo</span><br>
+        <input type="file" id="avFile" accept="image/*" class="small" style="max-width:210px"></label>
+    </div>
+    <div class="small muted">…or pick an icon and color</div>
+    <div class="emojis" id="emojiGrid"></div>
+    <div class="colors" id="colorGrid"></div>
+    <label>Username</label>
+    <input id="profName" class="wide" maxlength="16">
+    <div class="stats" id="profStats"></div>
+    <div class="row">
+      <button id="profSave" class="primary">Save</button>
+      <button id="avReset">Reset picture</button>
+      <button id="profClose">Close</button>
+    </div>
+    <div id="profMsg" class="small" style="margin-top:8px"></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script>
+/* ============================================================
+   Your Supabase project (the publishable key is meant to be public).
+   ============================================================ */
+const SUPABASE_URL = "https://bizgjrqzduhlmjazeook.supabase.co";
+const SUPABASE_ANON_KEY = "sb_publishable_ab7PwqFnON-CiiuAkHXnwQ_duMiH0P9";
+
+/* ============================ CHESS ENGINE ============================ */
+const FILES = "abcdefgh";
+const sqName = i => FILES[i % 8] + (8 - (i >> 3));
+const GLYPH = {K:"♚",Q:"♛",R:"♜",B:"♝",N:"♞",P:"♟"};
+const glyph = p => GLYPH[p[1]] + "\uFE0E";
+const opp = c => c === "w" ? "b" : "w";
+
+function initial(){
+  const b = Array(64).fill(null), back = "RNBQKBNR";
+  for(let c=0;c<8;c++){
+    b[c]="b"+back[c]; b[8+c]="bP"; b[48+c]="wP"; b[56+c]="w"+back[c];
+  }
+  return {board:b,turn:"w",castle:{wK:1,wQ:1,bK:1,bQ:1},ep:-1,half:0,full:1};
+}
+
+const KN=[[-2,-1],[-2,1],[-1,-2],[-1,2],[1,-2],[1,2],[2,-1],[2,1]];
+const KG=[[-1,-1],[-1,0],[-1,1],[0,-1],[0,1],[1,-1],[1,0],[1,1]];
+const DG=[[-1,-1],[-1,1],[1,-1],[1,1]];
+const OR=[[-1,0],[1,0],[0,-1],[0,1]];
+
+function attacked(b, sq, by){
+  const r=sq>>3, c=sq&7;
+  const at=(rr,cc)=> rr>=0&&rr<8&&cc>=0&&cc<8 ? b[rr*8+cc] : null;
+  const pr = by==="w" ? r+1 : r-1;
+  for(const dc of [-1,1]) if(at(pr,c+dc)===by+"P") return true;
+  for(const [dr,dc] of KN) if(at(r+dr,c+dc)===by+"N") return true;
+  for(const [dr,dc] of KG) if(at(r+dr,c+dc)===by+"K") return true;
+  for(const [dr,dc] of DG){
+    let rr=r+dr,cc=c+dc;
+    while(rr>=0&&rr<8&&cc>=0&&cc<8){
+      const p=b[rr*8+cc];
+      if(p){ if(p===by+"B"||p===by+"Q") return true; break; }
+      rr+=dr;cc+=dc;
+    }
+  }
+  for(const [dr,dc] of OR){
+    let rr=r+dr,cc=c+dc;
+    while(rr>=0&&rr<8&&cc>=0&&cc<8){
+      const p=b[rr*8+cc];
+      if(p){ if(p===by+"R"||p===by+"Q") return true; break; }
+      rr+=dr;cc+=dc;
+    }
+  }
+  return false;
+}
+
+function pseudo(s){
+  const b=s.board, me=s.turn, you=opp(me), out=[];
+  for(let i=0;i<64;i++){
+    const p=b[i]; if(!p||p[0]!==me) continue;
+    const t=p[1], r=i>>3, c=i&7;
+    if(t==="P"){
+      const dir = me==="w"?-1:1, startRow = me==="w"?6:1, lastRow = me==="w"?0:7;
+      const push=(to,flag)=>{
+        if((to>>3)===lastRow) for(const pr of "QRBN") out.push({from:i,to,promo:pr,flag});
+        else out.push({from:i,to,flag});
+      };
+      const f1=i+dir*8;
+      if(f1>=0&&f1<64&&!b[f1]){
+        push(f1);
+        if(r===startRow && !b[f1+dir*8]) out.push({from:i,to:f1+dir*8,flag:"dbl"});
+      }
+      for(const dc of [-1,1]){
+        const cc=c+dc; if(cc<0||cc>7) continue;
+        const to=(r+dir)*8+cc; if(to<0||to>63) continue;
+        if(b[to]&&b[to][0]===you) push(to);
+        else if(to===s.ep && !b[to]) out.push({from:i,to,flag:"ep"});
+      }
+    } else if(t==="N"||t==="K"){
+      for(const [dr,dc] of (t==="N"?KN:KG)){
+        const rr=r+dr,cc=c+dc; if(rr<0||rr>7||cc<0||cc>7) continue;
+        const to=rr*8+cc; if(!b[to]||b[to][0]===you) out.push({from:i,to});
+      }
+      if(t==="K"){
+        const home = me==="w"?60:4;
+        if(i===home && !attacked(b,i,you)){
+          if(s.castle[me+"K"] && b[home+3]===me+"R" && !b[home+1] && !b[home+2]
+             && !attacked(b,home+1,you) && !attacked(b,home+2,you))
+            out.push({from:i,to:home+2,flag:"K"});
+          if(s.castle[me+"Q"] && b[home-4]===me+"R" && !b[home-1] && !b[home-2] && !b[home-3]
+             && !attacked(b,home-1,you) && !attacked(b,home-2,you))
+            out.push({from:i,to:home-2,flag:"Q"});
+        }
+      }
+    } else {
+      const dirs = t==="B"?DG : t==="R"?OR : DG.concat(OR);
+      for(const [dr,dc] of dirs){
+        let rr=r+dr,cc=c+dc;
+        while(rr>=0&&rr<8&&cc>=0&&cc<8){
+          const to=rr*8+cc, q=b[to];
+          if(!q) out.push({from:i,to});
+          else { if(q[0]===you) out.push({from:i,to}); break; }
+          rr+=dr;cc+=dc;
+        }
+      }
+    }
+  }
+  return out;
+}
+
+function apply(s,m){
+  const b=s.board.slice(), me=s.turn, p=b[m.from];
+  const captured = b[m.to];
+  b[m.to]=p; b[m.from]=null;
+  if(m.flag==="ep") b[m.to+(me==="w"?8:-8)]=null;
+  if(m.flag==="K"){ b[m.to-1]=b[m.to+1]; b[m.to+1]=null; }
+  if(m.flag==="Q"){ b[m.to+1]=b[m.to-2]; b[m.to-2]=null; }
+  if(m.promo) b[m.to]=me+m.promo;
+  const castle={...s.castle};
+  if(p[1]==="K"){ castle[me+"K"]=0; castle[me+"Q"]=0; }
+  for(const sq of [m.from,m.to]){
+    if(sq===56) castle.wQ=0; if(sq===63) castle.wK=0;
+    if(sq===0) castle.bQ=0;  if(sq===7)  castle.bK=0;
+  }
+  return {
+    board:b, turn:opp(me), castle,
+    ep: m.flag==="dbl" ? (m.from+m.to)/2 : -1,
+    half: (p[1]==="P"||captured||m.flag==="ep") ? 0 : s.half+1,
+    full: s.full + (me==="b"?1:0)
+  };
+}
+
+function kingSq(s,color){ return s.board.indexOf(color+"K"); }
+function inCheck(s,color=s.turn){ return attacked(s.board,kingSq(s,color),opp(color)); }
+function legal(s){
+  const me=s.turn;
+  return pseudo(s).filter(m=>{
+    const s2=apply(s,m);
+    return !attacked(s2.board,kingSq(s2,me),opp(me));
+  });
+}
+
+function toSAN(s,m,ls){
+  const p=s.board[m.from], t=p[1]; let san;
+  if(m.flag==="K") san="O-O";
+  else if(m.flag==="Q") san="O-O-O";
+  else{
+    const cap = s.board[m.to] || m.flag==="ep";
+    if(t==="P") san=(cap?FILES[m.from&7]+"x":"")+sqName(m.to)+(m.promo?"="+m.promo:"");
+    else{
+      let dis="";
+      const others=ls.filter(o=>o!==m && s.board[o.from]===p && o.to===m.to);
+      if(others.length){
+        const sameFile=others.some(o=>(o.from&7)===(m.from&7));
+        const sameRank=others.some(o=>(o.from>>3)===(m.from>>3));
+        if(!sameFile) dis=FILES[m.from&7];
+        else if(!sameRank) dis=String(8-(m.from>>3));
+        else dis=sqName(m.from);
+      }
+      san=t+dis+(cap?"x":"")+sqName(m.to);
+    }
+  }
+  const s2=apply(s,m);
+  if(inCheck(s2)) san += legal(s2).length ? "+" : "#";
+  return san;
+}
+
+function posKey(s){
+  return s.board.map(p=>p||"-").join("")+s.turn+
+    (s.castle.wK?"K":"")+(s.castle.wQ?"Q":"")+(s.castle.bK?"k":"")+(s.castle.bQ?"q":"")+s.ep;
+}
+function insufficient(s){
+  const rest=s.board.filter(p=>p&&p[1]!=="K");
+  if(!rest.length) return true;
+  if(rest.length===1 && (rest[0][1]==="B"||rest[0][1]==="N")) return true;
+  return false;
+}
+function outcome(s,keys){
+  const ls=legal(s);
+  if(!ls.length){
+    return inCheck(s) ? {result: s.turn==="w"?"0-1":"1-0", reason:"checkmate"}
+                      : {result:"1/2-1/2", reason:"stalemate"};
+  }
+  if(insufficient(s)) return {result:"1/2-1/2",reason:"insufficient material"};
+  if(s.half>=100) return {result:"1/2-1/2",reason:"fifty-move rule"};
+  const k=posKey(s); let n=0; for(const x of keys) if(x===k) n++;
+  if(n>=3) return {result:"1/2-1/2",reason:"threefold repetition"};
+  return null;
+}
+
+/* ============================ APP ============================ */
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const setMsg = (el, text, cls="") => { el.textContent = text; el.className = "small " + cls; };
+
+let sb=null;             // supabase client
+let me=null;             // my auth user id
+let myProf=null;         // my profile row
+const profCache=new Map();
+let online=new Set();
+let G=null;              // current game
+let channel=null, pollTimer=null, presence=null, lobbyTimer=null, lobbyTick=0;
+const S={friends:[],incoming:[],outgoing:[],challenges:[]};
+
+/* ---------- screens ---------- */
+const SCREENS=["setup","auth","lobby","game"];
+function show(id){ for(const x of SCREENS) $("#"+x).classList.toggle("hidden", x!==id); }
+const lobbyVisible=()=>!$("#lobby").classList.contains("hidden");
+
+/* ---------- avatars ---------- */
+const EMOJIS=["♞","♛","♜","♝","🦊","🐙","🐲","🦉","🐱","🐼","🦁","🚀","🔥","👑","⚡","🌙"];
+const COLORS=["#c0392b","#d35400","#b7950b","#27ae60","#16a085","#2980b9","#8e44ad","#7f8c8d","#2c3e50","#e84393"];
+const IMG_RE=/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+\/=]+$/;
+function avatarHTML(av,name,size=32){
+  const st=`width:${size}px;height:${size}px;font-size:${Math.round(size*.55)}px`;
+  if(av && IMG_RE.test(av)) return `<img class="av" style="${st}" src="${av}" alt="">`;
+  let emoji,color;
+  if(av && av.startsWith("emoji:")){ [emoji,color]=av.slice(6).split("|"); }
+  else{
+    let h=0; for(const ch of (name||"?")) h=(h*31+ch.charCodeAt(0))|0;
+    emoji=(name||"?")[0].toUpperCase(); color=COLORS[Math.abs(h)%COLORS.length];
+  }
+  if(!/^#[0-9a-fA-F]{6}$/.test(color||"")) color="#7f8c8d";
+  return `<span class="av" style="${st};background:${color}">${esc(emoji)}</span>`;
+}
+function fileToAvatar(file){
+  return new Promise((res,rej)=>{
+    const img=new Image(), url=URL.createObjectURL(file);
+    img.onload=()=>{
+      const S2=96, c=document.createElement("canvas"); c.width=c.height=S2;
+      const m=Math.min(img.width,img.height);
+      c.getContext("2d").drawImage(img,(img.width-m)/2,(img.height-m)/2,m,m,0,0,S2,S2);
+      URL.revokeObjectURL(url); res(c.toDataURL("image/jpeg",.82));
+    };
+    img.onerror=()=>rej(new Error("Couldn't read that image."));
+    img.src=url;
+  });
+}
+
+/* ---------- supabase connection ---------- */
+function getCfg(){
+  if(SUPABASE_URL && SUPABASE_ANON_KEY) return {url:SUPABASE_URL,key:SUPABASE_ANON_KEY};
+  try{ return JSON.parse(localStorage.getItem("chess_sb")||"null"); }catch(e){ return null; }
+}
+function connect(cfg){
+  try{ sb = window.supabase.createClient(cfg.url, cfg.key); return true; }
+  catch(e){ sb=null; return false; }
+}
+const SCHEMA_ERR=/relation|schema cache|does not exist|column|42P01|42703|PGRST20/i;
+async function schemaOk(){
+  const r=await Promise.all([
+    sb.from("profiles").select("id,username_lc,elo,avatar").limit(1),
+    sb.from("friendships").select("id").limit(1),
+    sb.from("queue").select("user_id").limit(1),
+    sb.from("games").select("id,rated,invited,elo_applied,white_delta").limit(1),
+  ]);
+  return !r.some(x=>x.error && SCHEMA_ERR.test((x.error.message||"")+(x.error.code||"")));
+}
+
+function showSetup(missing){
+  show("setup");
+  const baked=!!(SUPABASE_URL&&SUPABASE_ANON_KEY);
+  $("#cfgFields").classList.toggle("hidden",baked);
+  if(missing) setMsg($("#cfgMsg"),"Run the SQL above once, then click Check again.","err");
+}
+$("#copySql").onclick=()=>{ navigator.clipboard.writeText($("#sql").textContent); $("#copySql").textContent="Copied ✓"; setTimeout(()=>$("#copySql").textContent="Copy SQL",1500); };
+$("#saveCfg").onclick=async()=>{
+  const msg=$("#cfgMsg");
+  if(!(SUPABASE_URL&&SUPABASE_ANON_KEY)){
+    const url=$("#sbUrl").value.trim().replace(/\/+$/,""), key=$("#sbKey").value.trim();
+    if(!/^https?:\/\//.test(url)||!key){ setMsg(msg,"Enter both a URL and key.","err"); return; }
+    localStorage.setItem("chess_sb",JSON.stringify({url,key}));
+  }
+  setMsg(msg,"Checking…","muted");
+  const cfg=getCfg();
+  if(!cfg||!connect(cfg)){ setMsg(msg,"Couldn't connect.","err"); return; }
+  if(!(await schemaOk())){ setMsg(msg,"Database isn't ready yet — run the SQL above, then try again.","err"); return; }
+  setMsg(msg,"","");
+  authInit ? sb.auth.getSession().then(({data})=>onSession(data.session)) : initAuth();
+};
+
+/* ---------- auth ---------- */
+let authInit=false, signUpMode=false;
+async function initAuth(){
+  if(authInit) return;
+  authInit=true;
+  sb.auth.onAuthStateChange((ev,s)=>{
+    setTimeout(()=>{
+      if(ev==="SIGNED_OUT"||(ev==="INITIAL_SESSION"&&!s)) onSession(null);
+      else if(s&&s.user.id!==me&&(ev==="SIGNED_IN"||ev==="INITIAL_SESSION")) onSession(s);
+    },0);
+  });
+  const {data:{session}}=await sb.auth.getSession();
+  onSession(session);
+}
+
+async function onSession(session){
+  if(!session){
+    if(!me && G && G.mode==="local") return;
+    me=null; myProf=null;
+    stopPresence(); clearInterval(lobbyTimer); teardown(); stopSearch(false,true);
+    G=null; renderTopbar(); show("auth"); return;
+  }
+  if(session.user.id===me && myProf) return;
+  me=session.user.id;
+  await refreshMe();
+  if(!myProf){ await new Promise(r=>setTimeout(r,900)); await refreshMe(); }
+  if(!myProf){
+    me=null; show("auth");
+    setMsg($("#auMsg"),"Your profile wasn't created — make sure the setup SQL was run.","err");
+    return;
+  }
+  startPresence();
+  clearInterval(lobbyTimer); lobbyTimer=setInterval(lobbyPoll,4000);
+  route();
+}
+
+function setAuthMode(up){
+  signUpMode=up;
+  $("#tabIn").classList.toggle("on",!up); $("#tabUp").classList.toggle("on",up);
+  $("#upOnly").classList.toggle("hidden",!up);
+  $("#auGo").textContent=up?"Create account":"Sign in";
+  $("#auPass").autocomplete=up?"new-password":"current-password";
+  setMsg($("#auMsg"),"","err");
+}
+$("#tabIn").onclick=()=>setAuthMode(false);
+$("#tabUp").onclick=()=>setAuthMode(true);
+$("#auLocal").onclick=()=>openLocal();
+["#auEmail","#auPass","#auUser"].forEach(s=>$(s).addEventListener("keydown",e=>{ if(e.key==="Enter") $("#auGo").click(); }));
+$("#auGo").onclick=async()=>{
+  const msg=$("#auMsg"), email=$("#auEmail").value.trim(), password=$("#auPass").value;
+  if(!email||!password){ setMsg(msg,"Enter your email and password.","err"); return; }
+  $("#auGo").disabled=true; setMsg(msg,"Working…","muted");
+  try{
+    if(!signUpMode){
+      const {error}=await sb.auth.signInWithPassword({email,password});
+      if(error) setMsg(msg,error.message,"err"); else setMsg(msg,"","");
+    } else {
+      const username=$("#auUser").value.trim();
+      if(!/^[A-Za-z0-9_]{3,16}$/.test(username)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
+      if(password.length<6){ setMsg(msg,"Password must be at least 6 characters.","err"); return; }
+      const {data:taken}=await sb.from("profiles").select("id").eq("username_lc",username.toLowerCase()).maybeSingle();
+      if(taken){ setMsg(msg,"That username is taken.","err"); return; }
+      const {data,error}=await sb.auth.signUp({email,password,options:{data:{username}}});
+      if(error) setMsg(msg,error.message,"err");
+      else if(!data.session) setMsg(msg,"Account created — check your email to confirm it, then sign in.","ok");
+      else setMsg(msg,"","");
+    }
+  } finally { $("#auGo").disabled=false; }
+};
+$("#signOutBtn").onclick=async()=>{ await sb.auth.signOut(); };
+
+/* ---------- profiles ---------- */
+async function fetchProfiles(ids){
+  ids=[...new Set(ids.filter(Boolean))]; if(!ids.length) return;
+  const {data}=await sb.from("profiles").select("*").in("id",ids);
+  (data||[]).forEach(p=>profCache.set(p.id,p));
+}
+async function loadProfiles(ids){ await fetchProfiles([...new Set(ids.filter(Boolean))].filter(i=>!profCache.has(i))); }
+async function refreshMe(){
+  const {data}=await sb.from("profiles").select("*").eq("id",me).maybeSingle();
+  if(data){ myProf=data; profCache.set(me,data); }
+  renderTopbar();
+}
+function renderTopbar(){
+  const t=$("#topbar");
+  if(!me||!myProf){ t.classList.add("hidden"); return; }
+  t.classList.remove("hidden");
+  $("#tbUser").innerHTML=avatarHTML(myProf.avatar,myProf.username,38)+
+    `<div><b>${esc(myProf.username)}</b><div class="small muted">ELO ${myProf.elo} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
+}
+
+/* ---------- profile editor ---------- */
+let draftAv=null, draftEmoji=EMOJIS[0], draftColor=COLORS[5];
+function drawProfAvatar(){ $("#profAvatar").innerHTML=avatarHTML(draftAv,$("#profName").value||myProf.username,64); }
+function drawPickers(){
+  $("#emojiGrid").innerHTML=EMOJIS.map(e=>`<button data-e="${e}" class="${draftAv&&draftAv.startsWith("emoji:"+e+"|")?"on":""}">${e}</button>`).join("");
+  $("#colorGrid").innerHTML=COLORS.map(c=>`<button data-c="${c}" style="background:${c}" class="${draftAv&&draftAv.endsWith("|"+c)?"on":""}"></button>`).join("");
+}
+function openProfile(){
+  if(!myProf) return;
+  draftAv=myProf.avatar||null;
+  if(draftAv&&draftAv.startsWith("emoji:")){ [draftEmoji,draftColor]=draftAv.slice(6).split("|"); }
+  $("#profName").value=myProf.username;
+  $("#profStats").innerHTML=[["ELO",myProf.elo],["Wins",myProf.wins],["Losses",myProf.losses],["Draws",myProf.draws]].map(([k,v])=>`<div><b>${v}</b><span class="small muted">${k}</span></div>`).join("");
+  setMsg($("#profMsg"),"","");
+  drawProfAvatar(); drawPickers();
+  $("#profModal").classList.remove("hidden");
+}
+$("#profBtn").onclick=openProfile; $("#tbUser").onclick=openProfile;
+$("#profClose").onclick=()=>$("#profModal").classList.add("hidden");
+$("#profName").addEventListener("input",drawProfAvatar);
+$("#emojiGrid").onclick=e=>{ const b=e.target.closest("button"); if(!b) return; draftEmoji=b.dataset.e; draftAv="emoji:"+draftEmoji+"|"+draftColor; drawProfAvatar(); drawPickers(); };
+$("#colorGrid").onclick=e=>{ const b=e.target.closest("button"); if(!b) return; draftColor=b.dataset.c; draftAv="emoji:"+draftEmoji+"|"+draftColor; drawProfAvatar(); drawPickers(); };
+$("#avReset").onclick=()=>{ draftAv=null; drawProfAvatar(); drawPickers(); };
+$("#avFile").onchange=async e=>{
+  const f=e.target.files[0]; if(!f) return;
+  try{ draftAv=await fileToAvatar(f); drawProfAvatar(); drawPickers(); setMsg($("#profMsg"),"","");}
+  catch(err){ setMsg($("#profMsg"),err.message,"err"); }
+  e.target.value="";
+};
+$("#profSave").onclick=async()=>{
+  const name=$("#profName").value.trim(), msg=$("#profMsg");
+  if(!/^[A-Za-z0-9_]{3,16}$/.test(name)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
+  const patch={avatar:draftAv};
+  if(name!==myProf.username) patch.username=name;
+  setMsg(msg,"Saving…","muted");
+  const {error}=await sb.from("profiles").update(patch).eq("id",me);
+  if(error){ setMsg(msg,/duplicate|unique|23505/i.test(error.message+error.code)?"That username is taken.":error.message,"err"); return; }
+  await refreshMe(); setMsg(msg,"Saved ✓","ok");
+  if(lobbyVisible()){ loadSocial(); loadBoard(); }
+};
+
+/* ---------- presence (who's online) ---------- */
+function startPresence(){
+  stopPresence();
+  presence=sb.channel("lobby",{config:{presence:{key:me}}});
+  presence.on("presence",{event:"sync"},()=>{ online=new Set(Object.keys(presence.presenceState())); if(lobbyVisible()) renderFriends(); })
+          .subscribe(async st=>{ if(st==="SUBSCRIBED") await presence.track({t:Date.now()}); });
+}
+function stopPresence(){ if(presence&&sb){ sb.removeChannel(presence); } presence=null; online=new Set(); }
+
+/* ---------- lobby ---------- */
+function route(){
+  const code=new URLSearchParams(location.search).get("game");
+  if(code) openOnline(code.toUpperCase()); else goLobby();
+}
+function goLobby(){
+  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe();
+}
+function lobbyPoll(){
+  if(!me||!lobbyVisible()) return;
+  loadSocial();
+  if(++lobbyTick%5===0){ loadBoard(); refreshMe(); }
+}
+
+async function loadBoard(){
+  const {data}=await sb.from("profiles").select("id,username,avatar,elo,wins,losses,draws").order("elo",{ascending:false}).order("wins",{ascending:false}).limit(10);
+  (data||[]).forEach(p=>profCache.set(p.id,{...profCache.get(p.id),...p}));
+  $("#board10").innerHTML=(data||[]).map((p,i)=>`<div class="lrow ${p.id===me?"mine":""}"><span class="rank">${i+1}</span>${avatarHTML(p.avatar,p.username,28)}<span class="nm">${esc(p.username)}</span><span class="elo">${p.elo}</span></div>`).join("")||`<div class="muted small">No players yet.</div>`;
+}
+
+async function loadSocial(){
+  if(!me) return;
+  const {data:fs,error}=await sb.from("friendships").select("*");
+  if(error) return;
+  const ids=new Set();
+  fs.forEach(f=>{ids.add(f.requester);ids.add(f.addressee);}); ids.delete(me);
+  const since=new Date(Date.now()-3600e3).toISOString();
+  const {data:ch}=await sb.from("games").select("id,host,white,black,rated").eq("invited",me).is("result",null).or("white.is.null,black.is.null").gte("created_at",since);
+  (ch||[]).forEach(g=>ids.add(g.host));
+  await fetchProfiles([...ids]);
+  const other=f=>f.requester===me?f.addressee:f.requester;
+  S.friends=fs.filter(f=>f.status==="accepted").map(f=>({fid:f.id,p:profCache.get(other(f))})).filter(x=>x.p);
+  S.incoming=fs.filter(f=>f.status==="pending"&&f.addressee===me).map(f=>({fid:f.id,p:profCache.get(f.requester)})).filter(x=>x.p);
+  S.outgoing=fs.filter(f=>f.status==="pending"&&f.requester===me).map(f=>({fid:f.id,p:profCache.get(f.addressee)})).filter(x=>x.p);
+  S.challenges=(ch||[]).filter(g=>g.host&&g.host!==me);
+  S.all=fs;
+  renderFriends();
+}
+
+function renderFriends(){
+  const el=$("#social"); if(!el) return;
+  const row=(p,sub,btns)=>`<div class="frow">${avatarHTML(p.avatar,p.username,36)}<div class="fmain"><b>${esc(p.username)}</b><div class="small muted">${sub}</div></div><div class="fbtns">${btns}</div></div>`;
+  let h="";
+  if(S.incoming.length) h+=`<h4>Friend requests</h4>`+S.incoming.map(x=>row(x.p,"wants to be friends",`<button class="primary sm" data-act="accept" data-id="${x.fid}">Accept</button><button class="sm" data-act="del" data-id="${x.fid}">✕</button>`)).join("");
+  if(S.challenges.length) h+=`<h4>Challenges</h4>`+S.challenges.map(g=>{const p=profCache.get(g.host);return p?row(p,"challenges you"+(g.rated?" · rated":""),`<button class="primary sm" data-act="play" data-id="${esc(g.id)}">Play</button>`):"";}).join("");
+  h+=`<h4>Friends (${S.friends.length})</h4>`;
+  const fr=[...S.friends].sort((a,b)=>(online.has(b.p.id)-online.has(a.p.id))||a.p.username.localeCompare(b.p.username));
+  h+=fr.length?fr.map(x=>row(x.p,`<span class="${online.has(x.p.id)?"online":""}">${online.has(x.p.id)?"● online":"offline"}</span> · ELO ${x.p.elo}`,`<button class="primary sm" data-act="challenge" data-uid="${x.p.id}">Challenge</button><button class="sm" data-act="del" data-id="${x.fid}" title="Remove friend">✕</button>`)).join(""):`<div class="muted small">No friends yet — add someone by username above.</div>`;
+  if(S.outgoing.length) h+=`<h4>Sent requests</h4>`+S.outgoing.map(x=>row(x.p,"pending",`<button class="sm" data-act="del" data-id="${x.fid}">Cancel</button>`)).join("");
+  el.innerHTML=h;
+}
+
+$("#social").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-act]"); if(!b) return;
+  const {act,id,uid}=b.dataset;
+  if(act==="accept"){ await sb.from("friendships").update({status:"accepted"}).eq("id",id); loadSocial(); }
+  else if(act==="del"){ await sb.from("friendships").delete().eq("id",id); loadSocial(); }
+  else if(act==="play"){ history.replaceState(null,"","?game="+id); openOnline(id); }
+  else if(act==="challenge"){ createGame({invited:uid}); }
+});
+
+const socialMsg=(t,c="muted")=>setMsg($("#socialMsg"),t,c);
+async function addFriendById(id,uname){
+  if(id===me){ socialMsg("That's you!","err"); return false; }
+  const {data:ex}=await sb.from("friendships").select("*").or(`and(requester.eq.${me},addressee.eq.${id}),and(requester.eq.${id},addressee.eq.${me})`);
+  if(ex&&ex.length){
+    const f=ex[0];
+    if(f.status==="accepted"){ socialMsg(uname+" is already your friend.","muted"); return false; }
+    if(f.addressee===me){ await sb.from("friendships").update({status:"accepted"}).eq("id",f.id); socialMsg("You and "+uname+" are now friends!","ok"); loadSocial(); return true; }
+    socialMsg("Request to "+uname+" already sent.","muted"); return false;
+  }
+  const {error}=await sb.from("friendships").insert({requester:me,addressee:id});
+  if(error){ socialMsg(error.message,"err"); return false; }
+  socialMsg("Friend request sent to "+uname+".","ok"); loadSocial(); return true;
+}
+async function addFriend(){
+  const name=$("#friendName").value.trim(); if(!name) return;
+  const {data:p}=await sb.from("profiles").select("id,username").eq("username_lc",name.toLowerCase()).maybeSingle();
+  if(!p){ socialMsg("No player named “"+name+"”.","err"); return; }
+  if(await addFriendById(p.id,p.username)) $("#friendName").value="";
+}
+$("#friendAdd").onclick=addFriend;
+$("#friendName").addEventListener("keydown",e=>{ if(e.key==="Enter") addFriend(); });
+
+/* ---------- random matchmaking ---------- */
+let searching=false, searchTimer=null, ticking=false;
+function renderQueue(){
+  $("#qmBtn").textContent=searching?"Searching… (click to cancel)":"Find opponent";
+  $("#qmBtn").classList.toggle("primary",!searching);
+  setMsg($("#qmInfo"),searching?"Looking for a player near ELO "+(myProf?myProf.elo:"?")+"…":"","muted");
+}
+async function startSearch(){
+  if(searching) return;
+  searching=true; renderQueue();
+  const tick=async()=>{
+    if(!searching||ticking) return; ticking=true;
+    try{
+      const {data,error}=await sb.rpc("find_match");
+      if(error){ stopSearch(false); setMsg($("#lobbyMsg"),"Matchmaking error: "+error.message,"err"); return; }
+      if(data){ stopSearch(true); history.replaceState(null,"","?game="+data); openOnline(data); }
+    } finally { ticking=false; }
+  };
+  await tick();
+  if(searching) searchTimer=setInterval(tick,2000);
+}
+async function stopSearch(matched,quiet){
+  const was=searching;
+  searching=false; clearInterval(searchTimer); searchTimer=null;
+  if(!quiet) renderQueue();
+  if(was&&!matched&&sb&&me) await sb.rpc("leave_queue");
+}
+$("#qmBtn").onclick=()=>{ setMsg($("#lobbyMsg"),"","err"); searching?stopSearch(false):startSearch(); };
+
+/* ---------- hosting / joining ---------- */
+const genCode=()=>{ const a="ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; let s=""; for(let i=0;i<6;i++) s+=a[Math.floor(Math.random()*a.length)]; return s; };
+
+async function createGame({invited=null}={}){
+  setMsg($("#lobbyMsg"),"","err"); socialMsg("");
+  let pick=$("#colorPick").value; if(pick==="random") pick=Math.random()<.5?"w":"b";
+  const id=genCode();
+  const row={id,moves:[],ply:0,host:me,invited,rated:$("#ratedChk").checked,
+             white:pick==="w"?me:null,black:pick==="b"?me:null};
+  const {error}=await sb.from("games").insert(row);
+  if(error){ setMsg($("#lobbyMsg"),"Could not create game: "+error.message,"err"); return; }
+  history.replaceState(null,"","?game="+id);
+  openOnline(id);
+}
+$("#createBtn").onclick=()=>createGame();
+$("#joinBtn").onclick=()=>{
+  const code=$("#joinCode").value.replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+  if(!code){ setMsg($("#lobbyMsg"),"Enter the code from your host.","err"); return; }
+  history.replaceState(null,"","?game="+code);
+  openOnline(code);
+};
+$("#joinCode").addEventListener("keydown",e=>{ if(e.key==="Enter") $("#joinBtn").click(); });
+$("#localBtn").onclick=()=>openLocal();
+$("#localBtn2").onclick=()=>openLocal();
+
+/* ---------- game state ---------- */
+function newG(mode,id){
+  return {mode,id,row:null,role:"s",state:initial(),hist:[],keys:[posKey(initial())],
+          last:null,over:null,sel:null,targets:[],flipped:false,busy:false,viewPly:null,finishTried:false};
+}
+
+function rebuild(moves){
+  let s=initial(); const hist=[], keys=[posKey(s)]; let last=null;
+  for(const mv of moves){
+    const ls=legal(s);
+    const m=ls.find(x=>x.from===mv[0]&&x.to===mv[1]&&(x.promo||null)===(mv[2]||null));
+    if(!m) break;
+    hist.push({san:toSAN(s,m,ls),m,captured:s.board[m.to]||(m.flag==="ep"?opp(s.turn)+"P":null)});
+    s=apply(s,m); keys.push(posKey(s)); last=m;
+  }
+  G.state=s; G.hist=hist; G.keys=keys; G.last=last;
+}
+
+async function openOnline(id){
+  setMsg($("#lobbyMsg"),"","err");
+  const back=msg=>{ setMsg($("#lobbyMsg"),msg,"err"); history.replaceState(null,"",location.pathname); goLobby(); };
+  const {data,error}=await sb.from("games").select("*").eq("id",id).maybeSingle();
+  if(error) return back("Error: "+error.message);
+  if(!data) return back("No game found with code "+id+". Check the code with your host.");
+  let row=data;
+  if(row.white!==me && row.black!==me){
+    const seat = !row.white ? "white" : !row.black ? "black" : null;
+    if(seat){
+      const {data:upd}=await sb.from("games").update({[seat]:me,updated_at:new Date().toISOString()}).eq("id",id).is(seat,null).select();
+      if(upd&&upd[0]) row=upd[0]; else { const r=await sb.from("games").select("*").eq("id",id).single(); row=r.data; }
+    }
+    if(!row || (row.white!==me && row.black!==me)) return back("That game is full or not open to you — ask your host for a new code.");
+  }
+  await loadProfiles([row.white,row.black]);
+  loadSocial();
+  teardown();
+  G=newG("online",id);
+  G.row=row;
+  G.flipped = row.black===me;
+  applyRow(row,true);
+  show("game");
+  subscribe(id);
+}
+
+function openLocal(){
+  teardown(); stopSearch(false,true);
+  history.replaceState(null,"",location.pathname);
+  G=newG("local",null); G.role="both";
+  show("game"); render();
+}
+
+function teardown(){
+  if(channel&&sb){ sb.removeChannel(channel); channel=null; }
+  clearInterval(pollTimer); pollTimer=null;
+}
+
+function subscribe(id){
+  teardown();
+  channel=sb.channel("game-"+id)
+    .on("postgres_changes",{event:"*",schema:"public",table:"games",filter:"id=eq."+id},
+        p=>{ if(p.new&&p.new.id) applyRow(p.new); })
+    .subscribe();
+  pollTimer=setInterval(async()=>{
+    if(!G||G.mode!=="online") return;
+    const {data}=await sb.from("games").select("*").eq("id",id).maybeSingle();
+    if(data) applyRow(data);
+  },3000);
+}
+
+const roleOf=row=>row.white===me?"w":row.black===me?"b":"s";
+
+function applyRow(row,force){
+  if(!G||G.mode!=="online") return;
+  const o=G.row;
+  if(!force && o && row.ply<o.ply) return;
+  const changed=force||!o||row.ply!==o.ply||row.white!==o.white||row.black!==o.black||row.result!==o.result||row.elo_applied!==o.elo_applied;
+  if(!changed) return;
+  const plyChanged=!o||row.ply!==o.ply||force;
+  const seatsChanged=!o||row.white!==o.white||row.black!==o.black;
+  const eloJustApplied=row.elo_applied&&o&&!o.elo_applied;
+  G.row=row; G.role=roleOf(row);
+  if(plyChanged){ rebuild(row.moves||[]); G.sel=null; G.targets=[]; G.viewPly=null; }
+  G.over = row.result ? {result:row.result,reason:row.reason||""} : outcome(G.state,G.keys);
+  render();
+  if(seatsChanged) loadProfiles([row.white,row.black]).then(()=>G&&render());
+  if(eloJustApplied){
+    [row.white,row.black].forEach(i=>profCache.delete(i));
+    loadProfiles([row.white,row.black]).then(()=>{ refreshMe(); G&&render(); });
+  }
+  maybeFinish();
+}
+
+async function maybeFinish(){
+  const r=G&&G.row;
+  if(!r||!G.over||!r.rated||r.elo_applied||G.finishTried) return;
+  if(r.white!==me&&r.black!==me) return;
+  G.finishTried=true;
+  const gid=r.id;
+  await sb.rpc("finish_game",{gid});
+  const {data}=await sb.from("games").select("*").eq("id",gid).single();
+  if(G&&G.id===gid&&data) applyRow(data,true);
+}
+
+/* ---------- interaction ---------- */
+function canMove(){
+  if(!G||G.over||G.busy||G.viewPly!==null) return false;
+  if(G.mode==="local") return true;
+  const r=G.row;
+  return r.white&&r.black&&G.role===G.state.turn;
+}
+
+function onSquare(sq){
+  if(!canMove()) return;
+  const s=G.state, p=s.board[sq];
+  if(G.sel!==null){
+    const cands=legal(s).filter(m=>m.from===G.sel&&m.to===sq);
+    if(cands.length){
+      if(cands.length>1 && cands[0].promo) return askPromo(cands);
+      return playMove(cands[0]);
+    }
+  }
+  if(p && p[0]===s.turn && (G.mode==="local"||p[0]===G.role)){
+    G.sel=sq; G.targets=legal(s).filter(m=>m.from===sq).map(m=>m.to);
+  } else { G.sel=null; G.targets=[]; }
+  render();
+}
+
+function askPromo(cands){
+  const box=$("#promoBtns"); box.innerHTML="";
+  const color=G.state.turn;
+  for(const m of cands){
+    const b=document.createElement("button");
+    b.innerHTML=`<span class="pc ${color}">${glyph(color+m.promo)}</span>`;
+    b.onclick=()=>{ $("#promoModal").classList.add("hidden"); playMove(m); };
+    box.appendChild(b);
+  }
+  $("#promoModal").classList.remove("hidden");
+}
+$("#promoModal").onclick=e=>{ if(e.target.id==="promoModal") $("#promoModal").classList.add("hidden"); };
+$("#profModal").onclick=e=>{ if(e.target.id==="profModal") $("#profModal").classList.add("hidden"); };
+
+async function playMove(m){
+  const s=G.state, ls=legal(s);
+  const san=toSAN(s,m,ls);
+  const captured=s.board[m.to]||(m.flag==="ep"?opp(s.turn)+"P":null);
+  const s2=apply(s,m), keys=G.keys.concat(posKey(s2));
+  const oc=outcome(s2,keys);
+  const mv=[m.from,m.to,m.promo||null];
+
+  if(G.mode==="local"){
+    G.state=s2; G.keys=keys; G.hist.push({san,m,captured}); G.last=m;
+    G.sel=null; G.targets=[]; G.over=oc; G.flipped=false; render(); return;
+  }
+
+  G.busy=true; G.sel=null; G.targets=[]; render();
+  const newMoves=(G.row.moves||[]).concat([mv]);
+  const patch={moves:newMoves,ply:G.row.ply+1,updated_at:new Date().toISOString()};
+  if(oc){ patch.result=oc.result; patch.reason=oc.reason; }
+  const {data,error}=await sb.from("games").update(patch).eq("id",G.id).eq("ply",G.row.ply).select();
+  G.busy=false;
+  if(error){ flash("Move failed: "+error.message); }
+  if(data&&data[0]) applyRow(data[0],true);
+  else {
+    const r=await sb.from("games").select("*").eq("id",G.id).single();
+    if(r.data) applyRow(r.data,true);
+  }
+}
+
+function flash(t){ $("#status").textContent=t; setTimeout(render,2500); }
+
+$("#flipBtn").onclick=()=>{ G.flipped=!G.flipped; render(); };
+$("#leaveBtn").onclick=()=>{
+  const wasLocal=G&&G.mode==="local";
+  history.replaceState(null,"",location.pathname);
+  if(wasLocal&&!me){ teardown(); G=null; show("auth"); } else goLobby();
+};
+$("#resignBtn").onclick=async()=>{
+  if(!G||G.over) return;
+  if(G.mode==="local"){ G.over={result:G.state.turn==="w"?"0-1":"1-0",reason:"resignation"}; return render(); }
+  if(G.role==="s") return;
+  if(!confirm("Resign this game?")) return;
+  const result=G.role==="w"?"0-1":"1-0";
+  const {data}=await sb.from("games").update({result,reason:"resignation",updated_at:new Date().toISOString()}).eq("id",G.id).select();
+  if(data&&data[0]) applyRow(data[0],true);
+};
+$("#copyCode").onclick=()=>{ navigator.clipboard.writeText(G.id); $("#copyCode").textContent="Copied ✓"; setTimeout(()=>$("#copyCode").textContent="Copy code",1500); };
+$("#copyLink").onclick=()=>{ navigator.clipboard.writeText(location.origin+location.pathname+"?game="+G.id); $("#copyLink").textContent="Copied ✓"; setTimeout(()=>$("#copyLink").textContent="Copy link",1500); };
+$("#addOppBtn").onclick=async()=>{
+  if(!G||G.mode!=="online") return;
+  const id=G.row.white===me?G.row.black:G.row.white, p=profCache.get(id);
+  if(id && await addFriendById(id,p?p.username:"player")){ $("#addOppBtn").classList.add("hidden"); $("#addOppBtn").dataset.sent="1"; }
+};
+document.addEventListener("keydown",e=>{
+  if(!G||e.target.matches("input,textarea")) return;
+  if(e.key==="ArrowLeft"){ const cur=G.viewPly===null?G.hist.length:G.viewPly; G.viewPly=Math.max(0,cur-1); render(); }
+  if(e.key==="ArrowRight"&&G.viewPly!==null){ G.viewPly++; if(G.viewPly>=G.hist.length) G.viewPly=null; render(); }
+});
+
+/* ---------- rendering ---------- */
+function stateAt(n){
+  let s=initial(), last=null;
+  for(let i=0;i<n;i++){ last=G.hist[i].m; s=apply(s,last); }
+  return {s,last};
+}
+
+function render(){
+  if(!G) return;
+  const viewing=G.viewPly!==null;
+  let s=G.state,last=G.last;
+  if(viewing){ const v=stateAt(G.viewPly); s=v.s; last=v.last; }
+
+  const boardEl=$("#board"); boardEl.innerHTML="";
+  const chkSq = inCheck(s) ? kingSq(s,s.turn) : -1;
+  for(let i=0;i<64;i++){
+    const sq=G.flipped?63-i:i, r=sq>>3, c=sq&7;
+    const d=document.createElement("div");
+    d.className="sq "+((r+c)%2===0?"l":"d");
+    if(last&&(sq===last.from||sq===last.to)) d.classList.add("last");
+    if(!viewing&&sq===G.sel) d.classList.add("sel");
+    if(sq===chkSq) d.classList.add("chk");
+    if(!viewing&&G.targets.includes(sq)){ d.classList.add("tgt"); if(s.board[sq]) d.classList.add("cap"); }
+    const p=s.board[sq];
+    if(p){ const sp=document.createElement("span"); sp.className="pc "+p[0]; sp.textContent=glyph(p); d.appendChild(sp); }
+    const rowOnScreen=G.flipped?7-r:r, colOnScreen=G.flipped?7-c:c;
+    if(colOnScreen===0){ const x=document.createElement("span"); x.className="coord r"; x.textContent=8-r; d.appendChild(x); }
+    if(rowOnScreen===7){ const x=document.createElement("span"); x.className="coord f"; x.textContent=FILES[c]; d.appendChild(x); }
+    d.onclick=()=>onSquare(sq);
+    boardEl.appendChild(d);
+  }
+
+  // player strips
+  const capBy={w:[],b:[]};
+  for(let i=0;i<(viewing?G.viewPly:G.hist.length);i++){ const h=G.hist[i]; if(h.captured) capBy[opp(h.captured[0])].push(h.captured); }
+  const order="QRBNP";
+  const capStr=c=>capBy[c].sort((a,b)=>order.indexOf(a[1])-order.indexOf(b[1])).map(glyph).join("");
+  const top=G.flipped?"w":"b", bot=G.flipped?"b":"w";
+  const strip=(el,c)=>{
+    const colorName=c==="w"?"White":"Black";
+    let who;
+    if(G.mode==="local"){
+      who=`${avatarHTML(null,colorName,34)}<div><div class="name">${colorName}</div></div>`;
+    } else {
+      const id=c==="w"?G.row.white:G.row.black;
+      if(!id) who=`${avatarHTML(null,"?",34)}<div><div class="name muted">Waiting for player…</div><div class="sub">${colorName}</div></div>`;
+      else{
+        const p=profCache.get(id);
+        const delta=G.row.elo_applied?(c==="w"?G.row.white_delta:G.row.black_delta):null;
+        const dtxt=delta==null?"":` <span class="delta ${delta>=0?"up":"down"}">${delta>=0?"+":""}${delta}</span>`;
+        who=`${avatarHTML(p&&p.avatar,p&&p.username,34)}<div><div class="name">${esc(p?p.username:"…")}${id===me?" (you)":""}</div><div class="sub">${colorName}${p?" · ELO "+p.elo:""}${dtxt}</div></div>`;
+      }
+    }
+    el.innerHTML=`<div class="who">${who}</div><span class="captured">${capStr(c)}</span>`;
+  };
+  strip($("#topPlayer"),top); strip($("#botPlayer"),bot);
+
+  // status
+  const st=$("#status"); st.classList.remove("over");
+  const waiting=G.mode==="online"&&(!G.row.white||!G.row.black);
+  let text;
+  if(G.over){
+    const r=G.over.result;
+    text=(r==="1-0"?"White wins":r==="0-1"?"Black wins":"Draw")+" — "+G.over.reason;
+    st.classList.add("over");
+  } else if(waiting){
+    const inv=G.row.invited&&profCache.get(G.row.invited);
+    text=inv?"Waiting for "+inv.username+" to accept…":G.row.host===me?"Waiting for your opponent to join…":"Waiting for the host…";
+  } else if(G.mode==="online"&&G.role==="s"){
+    text=(s.turn==="w"?"White":"Black")+" to move (spectating)";
+  } else if(inCheck(G.state)){
+    text=(G.state.turn==="w"?"White":"Black")+" is in check!"+(G.mode==="online"&&G.role===G.state.turn?" Your move.":"");
+  } else if(G.mode==="online"){
+    text=G.role===G.state.turn?"Your move":"Opponent's move…";
+  } else text=(G.state.turn==="w"?"White":"Black")+" to move";
+  if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
+  st.textContent=text;
+  $("#meta").textContent=G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+
+  // invite box (host only, while waiting)
+  const inv=$("#invite");
+  if(waiting){
+    inv.classList.remove("hidden");
+    $("#codeBig").textContent=G.id;
+    $("#copyLink").classList.toggle("hidden",location.protocol==="file:");
+  } else inv.classList.add("hidden");
+
+  // add-friend button
+  const oppId=G.mode==="online"?(G.row.white===me?G.row.black:G.row.white):null;
+  const known=oppId&&(S.friends.some(x=>x.p.id===oppId)||S.outgoing.some(x=>x.p.id===oppId));
+  $("#addOppBtn").classList.toggle("hidden",!oppId||oppId===me||known||$("#addOppBtn").dataset.sent==="1");
+
+  // moves
+  const mv=$("#moves"); mv.innerHTML="";
+  for(let i=0;i<G.hist.length;i+=2){
+    const row=document.createElement("div"); row.className="mv";
+    const cur=viewing?G.viewPly:G.hist.length;
+    row.innerHTML=`<span class="n">${i/2+1}.</span><span class="${cur===i+1?"cur":""}">${G.hist[i].san}</span><span class="${cur===i+2?"cur":""}">${G.hist[i+1]?G.hist[i+1].san:""}</span>`;
+    const [a,b]=row.querySelectorAll("span:not(.n)");
+    a.style.cursor="pointer"; a.onclick=()=>{G.viewPly=(i+1>=G.hist.length)?null:i+1;render();};
+    if(G.hist[i+1]){ b.style.cursor="pointer"; b.onclick=()=>{G.viewPly=(i+2>=G.hist.length)?null:i+2;render();}; }
+    mv.appendChild(row);
+  }
+  mv.scrollTop=mv.scrollHeight;
+
+  $("#resignBtn").disabled=!!G.over||(G.mode==="online"&&(G.role==="s"||waiting));
+}
+
+/* ---------- boot ---------- */
+(async function boot(){
+  const cfg=getCfg();
+  if(!cfg||!connect(cfg)){ showSetup(false); return; }
+  if(!(await schemaOk())){ showSetup(true); return; }
+  initAuth();
+})();
+</script>
+</body>
+</html>
