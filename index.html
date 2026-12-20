@@ -178,6 +178,43 @@
   @keyframes doorpulse{50%{box-shadow:0 0 18px rgba(232,201,106,.8)}}
   @media (prefers-reduced-motion:reduce){.door.today{animation:none}}
   .door.open{background:#1f3a2a;border-color:#3f7a54;color:#cfe9d6}
+  /* ---------- more skins ---------- */
+  [data-skin="stone"]{--light:#cfc9b8;--dark:#857f6f}
+  .pc[data-skin="stone"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
+  .pc[data-skin="stone"].w{background:linear-gradient(165deg,#fffdf5 0%,#e8dcc0 55%,#b7a77d 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="stone"].b{background:linear-gradient(165deg,#8a8a94 0%,#34343b 55%,#0f0f12 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  [data-skin="ocean"]{--light:#bfdde6;--dark:#5a92a3}
+  .pc[data-skin="ocean"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
+  .pc[data-skin="ocean"].w{background:linear-gradient(170deg,#ffffff 0%,#a8e6f0 50%,#3fa7c4 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="ocean"].b{background:linear-gradient(170deg,#4d86c4 0%,#12356b 55%,#06193a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  [data-skin="candy"]{--light:#fff0f6;--dark:#e9a8c6}
+  .pc[data-skin="candy"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
+  .pc[data-skin="candy"].w{background:linear-gradient(170deg,#ffffff 0%,#ffb3d1 50%,#ff5fa2 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="candy"].b{background:linear-gradient(170deg,#b8f5e0 0%,#2fcba0 50%,#0b7c66 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  [data-skin="royal"]{--light:#efe3c8;--dark:#7b5a8a}
+  .pc[data-skin="royal"]{text-shadow:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.6))}
+  .pc[data-skin="royal"].w{background:linear-gradient(165deg,#fff1a8 0%,#e8b923 50%,#8a6100 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="royal"].b{background:linear-gradient(165deg,#c9a7ff 0%,#7a3fd1 50%,#2e0f63 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  [data-skin="diamond"]{--light:#d3e6f2;--dark:#6f98b8}
+  .pc[data-skin="diamond"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
+  .pc[data-skin="diamond"].w{background:linear-gradient(110deg,#e6fbff 0%,#7fe9ff 30%,#ffffff 50%,#7fe9ff 70%,#bdf3ff 100%);background-size:250% 100%;animation:shimmer 3.2s linear infinite;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="diamond"].b{background:linear-gradient(110deg,#6a5cff 0%,#b06bff 30%,#f1e4ff 50%,#b06bff 70%,#5a49e6 100%);background-size:250% 100%;animation:shimmer 3.2s linear infinite;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  @keyframes shimmer{to{background-position:-250% 0}}
+  @media (prefers-reduced-motion:reduce){.pc[data-skin="diamond"]{animation:none!important}}
+
+  [data-skin="terminal"]{--light:#10261a;--dark:#08140d}
+  .pc[data-skin="terminal"]{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:800;font-size:calc(var(--bs) / 8 * .6);text-shadow:0 0 8px currentColor}
+  .pc[data-skin="terminal"].w{color:#b6ffb6}
+  .pc[data-skin="terminal"].b{color:#2fbf4f}
+  .promo .pc[data-skin="terminal"]{font-size:40px}
+
+  [data-skin="space"]{--light:#3a3f6b;--dark:#1d2040}
+  .pc[data-skin="animals"],.pc[data-skin="space"]{display:flex;align-items:center;justify-content:center;width:80%;height:80%;border-radius:50%;line-height:1;text-shadow:none;box-shadow:0 2px 4px rgba(0,0,0,.45);font-size:calc(var(--bs) / 8 * .5)}
+  .pc[data-skin="animals"].w{background:#f4f1e8;border:3px solid #1b1b1b}
+  .pc[data-skin="animals"].b{background:#262626;border:3px solid #f4f1e8}
+  .pc[data-skin="space"].w{background:#e7f0ff;border:3px solid #2b3a67}
+  .pc[data-skin="space"].b{background:#1a1740;border:3px solid #8fa8ff}
+  .promo .pc[data-skin="animals"],.promo .pc[data-skin="space"]{width:56px;height:56px;font-size:26px}
 </style>
 </head>
 <body>
@@ -430,7 +467,9 @@ create or replace function public.skin_price(sid text) returns int
 language sql immutable as $$
   select case sid when 'classic' then 0 when 'outline' then 100 when 'letters' then 150
                   when 'emoji' then 200 when 'silver' then 250 when 'neon' then 400
-                  when 'fire' then 400 else null end
+                  when 'fire' then 400 when 'stone' then 200 when 'terminal' then 300
+                  when 'ocean' then 300 when 'animals' then 300 when 'candy' then 350
+                  when 'space' then 350 when 'royal' then 600 when 'diamond' then 800 else null end
 $$;
 
 create or replace function public.buy_skin(sid text) returns void
@@ -709,17 +748,24 @@ const FILES = "abcdefgh";
 const sqName = i => FILES[i % 8] + (8 - (i >> 3));
 const GLYPH = {K:"♚",Q:"♛",R:"♜",B:"♝",N:"♞",P:"♟"};
 const glyphBase = p => GLYPH[p[1]] + "\uFE0E";
+const ANI = {K:"🦁",Q:"🦄",R:"🐘",B:"🦉",N:"🐴",P:"🐭"};
+const SPC = {K:"🌞",Q:"🌙",R:"🛰️",B:"☄️",N:"🚀",P:"👽"};
 const HOLLOW = {K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙"};
 const EMO = {K:"🤴",Q:"👸",R:"🏰",B:"🧙",N:"🐴",P:"🛡️"};
 const SKINS = [
   {id:"classic",name:"Classic"},{id:"outline",name:"Outline"},{id:"silver",name:"Silver & Gold"},
-  {id:"neon",name:"Neon"},{id:"fire",name:"Fire & Ice"},{id:"letters",name:"Tokens"},{id:"emoji",name:"Emoji"},{id:"holiday",name:"Holiday 🎄"}
+  {id:"neon",name:"Neon"},{id:"fire",name:"Fire & Ice"},{id:"letters",name:"Tokens"},{id:"emoji",name:"Emoji"},{id:"holiday",name:"Holiday 🎄"},
+  {id:"stone",name:"Stone"},{id:"terminal",name:"Terminal"},{id:"ocean",name:"Ocean"},{id:"animals",name:"Animals"},
+  {id:"candy",name:"Candy"},{id:"space",name:"Space"},{id:"royal",name:"Royal"},{id:"diamond",name:"Diamond ✨"}
 ];
-const SKIN_PRICE = {classic:0,outline:100,letters:150,emoji:200,silver:250,neon:400,fire:400,holiday:null}; // display only; the server holds the real prices
+const SKIN_PRICE = {classic:0,outline:100,letters:150,emoji:200,silver:250,neon:400,fire:400,holiday:null,stone:200,terminal:300,ocean:300,animals:300,candy:350,space:350,royal:600,diamond:800}; // display only; the server holds the real prices
 function glyphFor(id,p){
   const t=p[1];
   if(id==="outline") return (p[0]==="w"?HOLLOW:GLYPH)[t]+"\uFE0E";
   if(id==="letters") return t;
+  if(id==="terminal") return p[0]==="w"?t:t.toLowerCase();
+  if(id==="animals") return ANI[t];
+  if(id==="space") return SPC[t];
   if(id==="emoji") return EMO[t];
   return glyphBase(p);
 }
@@ -1607,7 +1653,8 @@ function drawShop(){
   if(!myProf) return;
   const owned=new Set(myProf.owned_skins||["classic"]);
   $("#shopCoins").textContent="🪙 "+myProf.coins;
-  $("#skinGrid").innerHTML=SKINS.map(s=>{
+  const sorted=[...SKINS].sort((a,b)=>(SKIN_PRICE[a.id]??1e9)-(SKIN_PRICE[b.id]??1e9));
+  $("#skinGrid").innerHTML=sorted.map(s=>{
     const cell=(p,cls)=>`<div class="pcell ${cls}"><span class="pc ${p[0]}" data-skin="${s.id}">${esc(glyphFor(s.id,p))}</span></div>`;
     const price=SKIN_PRICE[s.id], eq=myProf.skin===s.id;
     const btn=eq?`<button class="sm" disabled>✓ Equipped</button>`
