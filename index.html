@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Chess</title>
+<title>Chess Ultimate</title>
 <style>
   :root{
     --bg:#1b1a17; --panel:#262522; --panel2:#2f2e2a; --text:#ecebe6; --muted:#9a978d;
@@ -119,16 +119,54 @@
   .stats{display:flex;gap:14px;margin:12px 0;flex-wrap:wrap}
   .stats div{background:var(--panel2);border-radius:8px;padding:8px 12px;text-align:center}
   .stats b{display:block;font-size:18px}
+  /* ---------- piece skins (rules key off any element's data-skin, so the picker previews work) ---------- */
+  .skingrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+  .skincard{padding:8px;border-radius:10px;border:2px solid transparent;background:var(--panel2);text-align:left}
+  .skincard.on{border-color:var(--gold)}
+  .skinname{margin-top:6px;font-weight:600;font-size:14px}
+  .skinprev{--bs:360px;display:flex;border-radius:6px;overflow:hidden}
+  .shophead{display:flex;justify-content:space-between;align-items:center}
+  .coinpill{background:var(--panel2);border:1px solid #3d3b36;border-radius:999px;padding:3px 12px;font-weight:700;color:var(--gold)}
+  .skincard .btnrow{margin-top:8px}
+  .box.shop{width:min(94vw,560px)}
+  .pcell{flex:1;aspect-ratio:1;display:flex;align-items:center;justify-content:center}
+  .pcell.l{background:var(--light)} .pcell.d{background:var(--dark)}
+
+  .pc[data-skin="outline"].w,.pc[data-skin="outline"].b{color:#1b1b1b;text-shadow:none}
+
+  .pc[data-skin="silver"]{text-shadow:none;filter:drop-shadow(0 1px 1px rgba(0,0,0,.65))}
+  .pc[data-skin="silver"].w{background:linear-gradient(160deg,#fff 0%,#c9d0da 45%,#8a93a3 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="silver"].b{background:linear-gradient(160deg,#ffe58a 0%,#e0a526 50%,#8a5a00 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+
+  [data-skin="neon"]{--light:#2a3150;--dark:#161b33}
+  .pc[data-skin="neon"].w{color:#aef6ff;text-shadow:0 0 5px #00e5ff,0 0 14px #0080ff}
+  .pc[data-skin="neon"].b{color:#ffb3f0;text-shadow:0 0 5px #ff2bd6,0 0 14px #a000ff}
+
+  [data-skin="fire"]{--light:#3a4658;--dark:#222b3a}
+  .pc[data-skin="fire"]{text-shadow:none;filter:drop-shadow(0 0 3px rgba(0,0,0,.85))}
+  .pc[data-skin="fire"].w{background:linear-gradient(170deg,#f2fdff 0%,#9fe0ff 50%,#3d8fe0 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="fire"].b{background:linear-gradient(170deg,#ffe14d 0%,#ff7a1a 50%,#c4160a 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+
+  [data-skin="neon"] .sq.tgt::after,[data-skin="fire"] .sq.tgt::after{background:rgba(255,255,255,.35)}
+  [data-skin="neon"] .sq.tgt.cap::after,[data-skin="fire"] .sq.tgt.cap::after{background:transparent;border-color:rgba(255,255,255,.4)}
+
+  .pc[data-skin="letters"],.pc[data-skin="emoji"]{display:flex;align-items:center;justify-content:center;width:80%;height:80%;border-radius:50%;line-height:1;text-shadow:none;box-shadow:0 2px 4px rgba(0,0,0,.45)}
+  .pc[data-skin="letters"]{font-family:Georgia,serif;font-weight:800;font-size:calc(var(--bs) / 8 * .4)}
+  .pc[data-skin="emoji"]{font-size:calc(var(--bs) / 8 * .5)}
+  .pc[data-skin="letters"].w,.pc[data-skin="emoji"].w{background:#f4f1e8;color:#1b1b1b;border:3px solid #1b1b1b}
+  .pc[data-skin="letters"].b,.pc[data-skin="emoji"].b{background:#262626;color:#f4f1e8;border:3px solid #f4f1e8}
+  .promo .pc[data-skin="letters"],.promo .pc[data-skin="emoji"]{width:56px;height:56px;font-size:26px}
 </style>
 </head>
 <body>
 <div class="wrap">
 
   <div id="topbar" class="hidden">
-    <div class="brand"><h1>♞ Chess</h1></div>
+    <div class="brand"><h1>♞ Chess Ultimate</h1></div>
     <div class="me">
       <div id="tbUser" title="Edit profile"></div>
       <button id="profBtn" class="sm">Profile</button>
+      <button id="skinBtn" class="sm">🛒 Shop</button>
       <button id="signOutBtn" class="sm">Sign out</button>
     </div>
   </div>
@@ -137,13 +175,13 @@
   <div id="setup" class="card hidden">
     <h3>One-time database setup</h3>
     <p class="muted small" style="margin:6px 0 0">
-      Run this script <b>once</b> in your Chess dashboard → <b>SQL Editor → New query → Run</b>. It's safe to re-run.
+      Run this script <b>once</b> in your Supabase dashboard → <b>SQL Editor → New query → Run</b>. It's safe to re-run.
       It creates accounts/profiles, friends, matchmaking, ELO and the games table.
     </p>
     <p class="muted small" style="margin:6px 0 0">
       Also: for instant sign-up, turn off <b>Authentication → Sign In / Providers → Email → "Confirm email"</b>.
     </p>
-<pre id="sql">-- ============ Claude Chess setup (safe to re-run) ============
+<pre id="sql">-- ============ Chess Ultimate setup (safe to re-run) ============
 
 -- ---------- profiles ----------
 create table if not exists public.profiles (
@@ -163,6 +201,11 @@ create unique index if not exists profiles_username_lc_idx on public.profiles(us
 -- new players start at 0 ELO (also fixes tables created by an earlier version of this script)
 alter table public.profiles alter column elo set default 0;
 update public.profiles set elo = 0 where elo = 1200 and wins + losses + draws = 0;
+
+-- shop: coins, equipped skin and owned skins (clients can never write these directly)
+alter table public.profiles add column if not exists coins int not null default 100;
+alter table public.profiles add column if not exists skin text not null default 'classic';
+alter table public.profiles add column if not exists owned_skins text[] not null default array['classic']::text[];
 
 alter table public.profiles enable row level security;
 drop policy if exists profiles_select on public.profiles;
@@ -245,6 +288,9 @@ alter table public.games add column if not exists host text;
 alter table public.games add column if not exists invited text;
 alter table public.games add column if not exists rated boolean not null default false;
 alter table public.games add column if not exists elo_applied boolean not null default false;
+alter table public.games add column if not exists coins_applied boolean not null default false;
+alter table public.games add column if not exists white_coins int;
+alter table public.games add column if not exists black_coins int;
 alter table public.games add column if not exists white_delta int;
 alter table public.games add column if not exists black_delta int;
 
@@ -309,36 +355,83 @@ language sql security definer set search_path = public as $$
   delete from public.queue where user_id = auth.uid();
 $$;
 
--- ---------- ELO ----------
+-- ---------- ELO + coins (runs once per finished game) ----------
 create or replace function public.finish_game(gid text) returns void
 language plpgsql security definer set search_path = public as $$
 declare
   g public.games; wp public.profiles; bp public.profiles;
-  sw numeric; ew numeric; kw int; kb int; dw int; db int;
+  sw numeric; ew numeric; kw int; kb int; dw int; db int; cw int := 0; cb int := 0;
 begin
   select * into g from public.games where id = gid for update;
-  if not found or g.result is null or g.elo_applied or not g.rated then return; end if;
+  if not found or g.result is null or g.coins_applied then return; end if;
   if g.white is null or g.black is null then return; end if;
   if auth.uid() is null or auth.uid()::text not in (g.white, g.black) then return; end if;
   select * into wp from public.profiles where id = g.white::uuid for update;
   select * into bp from public.profiles where id = g.black::uuid for update;
   sw := case g.result when '1-0' then 1 when '0-1' then 0 else 0.5 end;
-  ew := 1 / (1 + power(10, (bp.elo - wp.elo) / 400.0));
-  kw := case when wp.wins + wp.losses + wp.draws &lt; 20 then 40 else 24 end;
-  kb := case when bp.wins + bp.losses + bp.draws &lt; 20 then 40 else 24 end;
-  dw := round(kw * (sw - ew));
-  db := round(kb * ((1 - sw) - (1 - ew)));
-  update public.profiles set elo = greatest(0, elo + dw),
-    wins   = wins   + case when sw = 1   then 1 else 0 end,
-    losses = losses + case when sw = 0   then 1 else 0 end,
-    draws  = draws  + case when sw = 0.5 then 1 else 0 end
-    where id = wp.id;
-  update public.profiles set elo = greatest(0, elo + db),
-    wins   = wins   + case when sw = 0   then 1 else 0 end,
-    losses = losses + case when sw = 1   then 1 else 0 end,
-    draws  = draws  + case when sw = 0.5 then 1 else 0 end
-    where id = bp.id;
-  update public.games set elo_applied = true, white_delta = dw, black_delta = db where id = gid;
+
+  if g.rated and not g.elo_applied then
+    ew := 1 / (1 + power(10, (bp.elo - wp.elo) / 400.0));
+    kw := case when wp.wins + wp.losses + wp.draws &lt; 20 then 40 else 24 end;
+    kb := case when bp.wins + bp.losses + bp.draws &lt; 20 then 40 else 24 end;
+    dw := round(kw * (sw - ew));
+    db := round(kb * ((1 - sw) - (1 - ew)));
+    update public.profiles set elo = greatest(0, elo + dw),
+      wins   = wins   + case when sw = 1   then 1 else 0 end,
+      losses = losses + case when sw = 0   then 1 else 0 end,
+      draws  = draws  + case when sw = 0.5 then 1 else 0 end
+      where id = wp.id;
+    update public.profiles set elo = greatest(0, elo + db),
+      wins   = wins   + case when sw = 0   then 1 else 0 end,
+      losses = losses + case when sw = 1   then 1 else 0 end,
+      draws  = draws  + case when sw = 0.5 then 1 else 0 end
+      where id = bp.id;
+    update public.games set elo_applied = true, white_delta = dw, black_delta = db where id = gid;
+  end if;
+
+  -- coins: rated 30 / 15 / 10 (win / draw / loss), casual 10 / 5 / 3. Games under 4 moves pay nothing.
+  if g.ply &gt;= 4 then
+    cw := case when sw = 1 then (case when g.rated then 30 else 10 end)
+               when sw = 0.5 then (case when g.rated then 15 else 5 end)
+               else (case when g.rated then 10 else 3 end) end;
+    cb := case when sw = 0 then (case when g.rated then 30 else 10 end)
+               when sw = 0.5 then (case when g.rated then 15 else 5 end)
+               else (case when g.rated then 10 else 3 end) end;
+    update public.profiles set coins = coins + cw where id = wp.id;
+    update public.profiles set coins = coins + cb where id = bp.id;
+  end if;
+  update public.games set coins_applied = true, white_coins = cw, black_coins = cb where id = gid;
+end $$;
+
+-- ---------- shop ----------
+create or replace function public.skin_price(sid text) returns int
+language sql immutable as $$
+  select case sid when 'classic' then 0 when 'outline' then 100 when 'letters' then 150
+                  when 'emoji' then 200 when 'silver' then 250 when 'neon' then 400
+                  when 'fire' then 400 else null end
+$$;
+
+create or replace function public.buy_skin(sid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); p public.profiles; price int;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  price := public.skin_price(sid);
+  if price is null then raise exception 'unknown skin'; end if;
+  select * into p from public.profiles where id = uid for update;
+  if sid = any(p.owned_skins) then raise exception 'you already own that skin'; end if;
+  if p.coins &lt; price then raise exception 'not enough coins'; end if;
+  update public.profiles set coins = coins - price, owned_skins = array_append(owned_skins, sid) where id = uid;
+end $$;
+
+create or replace function public.equip_skin(sid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); p public.profiles;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  select * into p from public.profiles where id = uid for update;
+  if not (sid = any(p.owned_skins)) then raise exception 'you do not own that skin'; end if;
+  update public.profiles set skin = sid where id = uid;
 end $$;
 
 revoke all on function public.find_match()     from public, anon;
@@ -346,7 +439,11 @@ revoke all on function public.leave_queue()    from public, anon;
 revoke all on function public.finish_game(text) from public, anon;
 grant execute on function public.find_match()     to authenticated;
 grant execute on function public.leave_queue()    to authenticated;
-grant execute on function public.finish_game(text) to authenticated;</pre>
+grant execute on function public.finish_game(text) to authenticated;
+revoke all on function public.buy_skin(text)   from public, anon;
+revoke all on function public.equip_skin(text) from public, anon;
+grant execute on function public.buy_skin(text)   to authenticated;
+grant execute on function public.equip_skin(text) to authenticated;</pre>
     <div class="row">
       <button id="copySql">Copy SQL</button>
     </div>
@@ -365,7 +462,7 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
 
   <!-- Sign in / create account -->
   <div id="auth" class="card authcard hidden">
-    <div style="text-align:center;margin-bottom:10px"><h1>♞ Supa Chess</h1><div class="muted small">Pick a username and password to play online, add friends and climb the ladder.</div></div>
+    <div style="text-align:center;margin-bottom:10px"><h1>♞ Chess Ultimate</h1><div class="muted small">Pick a username and password to play online, add friends and climb the ladder.</div></div>
     <div class="tabs">
       <button id="tabIn" class="tab on">Sign in</button>
       <button id="tabUp" class="tab">Create account</button>
@@ -463,11 +560,22 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
       </div>
       <div class="row">
         <button id="flipBtn">⇅ Flip</button>
+        <button id="skinBtn2">🛒 Skins</button>
         <button id="addOppBtn" class="hidden">＋ Add friend</button>
         <button id="resignBtn" class="danger">Resign</button>
         <button id="leaveBtn">Leave</button>
       </div>
     </div>
+  </div>
+</div>
+
+<div id="skinModal" class="modal hidden">
+  <div class="box wide shop">
+    <div class="shophead"><h3 style="margin:0">Skin shop</h3><span class="coinpill" id="shopCoins"></span></div>
+    <p class="muted small" style="margin:6px 0 0">Win coins by finishing games (rated games pay the most). Your equipped skin is what everyone sees on your pieces.</p>
+    <div id="skinGrid" class="skingrid"></div>
+    <div id="shopMsg" class="small" style="margin-top:10px"></div>
+    <div class="row" style="margin-top:8px"><button id="skinClose">Close</button></div>
   </div>
 </div>
 
@@ -514,7 +622,32 @@ const AUTH_EMAIL_DOMAIN = "supachess.app";
 const FILES = "abcdefgh";
 const sqName = i => FILES[i % 8] + (8 - (i >> 3));
 const GLYPH = {K:"♚",Q:"♛",R:"♜",B:"♝",N:"♞",P:"♟"};
-const glyph = p => GLYPH[p[1]] + "\uFE0E";
+const glyphBase = p => GLYPH[p[1]] + "\uFE0E";
+const HOLLOW = {K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙"};
+const EMO = {K:"🤴",Q:"👸",R:"🏰",B:"🧙",N:"🐴",P:"🛡️"};
+const SKINS = [
+  {id:"classic",name:"Classic"},{id:"outline",name:"Outline"},{id:"silver",name:"Silver & Gold"},
+  {id:"neon",name:"Neon"},{id:"fire",name:"Fire & Ice"},{id:"letters",name:"Tokens"},{id:"emoji",name:"Emoji"}
+];
+const SKIN_PRICE = {classic:0,outline:100,letters:150,emoji:200,silver:250,neon:400,fire:400}; // display only; the server holds the real prices
+function glyphFor(id,p){
+  const t=p[1];
+  if(id==="outline") return (p[0]==="w"?HOLLOW:GLYPH)[t]+"\uFE0E";
+  if(id==="letters") return t;
+  if(id==="emoji") return EMO[t];
+  return glyphBase(p);
+}
+// each side is drawn in that player's equipped skin, so opponents see yours
+function skinFor(color){
+  let id="classic";
+  if(G && G.mode==="online" && G.row){
+    const pid=color==="w"?G.row.white:G.row.black;
+    const pr=pid && (pid===me?myProf:profCache.get(pid));
+    if(pr && pr.skin) id=pr.skin;
+  } else if(myProf && myProf.skin) id=myProf.skin;
+  return SKINS.some(s=>s.id===id)?id:"classic";
+}
+const glyph = p => glyphFor(skinFor(p[0]),p);
 const opp = c => c === "w" ? "b" : "w";
 
 function initial(){
@@ -751,10 +884,10 @@ function connect(cfg){
 const SCHEMA_ERR=/relation|schema cache|does not exist|column|42P01|42703|PGRST20/i;
 async function schemaOk(){
   const r=await Promise.all([
-    sb.from("profiles").select("id,username_lc,elo,avatar").limit(1),
+    sb.from("profiles").select("id,username_lc,elo,avatar,coins,skin,owned_skins").limit(1),
     sb.from("friendships").select("id").limit(1),
     sb.from("queue").select("user_id").limit(1),
-    sb.from("games").select("id,rated,invited,elo_applied,white_delta").limit(1),
+    sb.from("games").select("id,rated,invited,elo_applied,white_delta,coins_applied,white_coins").limit(1),
   ]);
   return !r.some(x=>x.error && SCHEMA_ERR.test((x.error.message||"")+(x.error.code||"")));
 }
@@ -871,10 +1004,11 @@ async function refreshMe(){
 }
 function renderTopbar(){
   const t=$("#topbar");
+  document.body.dataset.skin=(me&&myProf&&myProf.skin)||"classic";
   if(!me||!myProf){ t.classList.add("hidden"); return; }
   t.classList.remove("hidden");
   $("#tbUser").innerHTML=avatarHTML(myProf.avatar,myProf.username,38)+
-    `<div><b>${esc(myProf.username)}</b><div class="small muted">ELO ${myProf.elo} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
+    `<div><b>${esc(myProf.username)}</b><div class="small muted">ELO ${myProf.elo} · 🪙 ${myProf.coins} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
 }
 
 /* ---------- profile editor ---------- */
@@ -1095,7 +1229,7 @@ async function openOnline(id){
     }
     if(!row || (row.white!==me && row.black!==me)) return back("That game is full or not open to you — ask your host for a new code.");
   }
-  await loadProfiles([row.white,row.black]);
+  await fetchProfiles([row.white,row.black]);
   loadSocial();
   teardown();
   G=newG("online",id);
@@ -1124,10 +1258,16 @@ function subscribe(id){
     .on("postgres_changes",{event:"*",schema:"public",table:"games",filter:"id=eq."+id},
         p=>{ if(p.new&&p.new.id) applyRow(p.new); })
     .subscribe();
+  let polls=0;
   pollTimer=setInterval(async()=>{
     if(!G||G.mode!=="online") return;
     const {data}=await sb.from("games").select("*").eq("id",id).maybeSingle();
     if(data) applyRow(data);
+    if(++polls%5===0&&G&&G.row){
+      const sig=()=>skinFor("w")+skinFor("b"), before=sig();
+      await fetchProfiles([G.row.white,G.row.black]);
+      if(G&&sig()!==before) render();
+    }
   },3000);
 }
 
@@ -1137,11 +1277,11 @@ function applyRow(row,force){
   if(!G||G.mode!=="online") return;
   const o=G.row;
   if(!force && o && row.ply<o.ply) return;
-  const changed=force||!o||row.ply!==o.ply||row.white!==o.white||row.black!==o.black||row.result!==o.result||row.elo_applied!==o.elo_applied;
+  const changed=force||!o||row.ply!==o.ply||row.white!==o.white||row.black!==o.black||row.result!==o.result||row.elo_applied!==o.elo_applied||row.coins_applied!==o.coins_applied;
   if(!changed) return;
   const plyChanged=!o||row.ply!==o.ply||force;
   const seatsChanged=!o||row.white!==o.white||row.black!==o.black;
-  const eloJustApplied=row.elo_applied&&o&&!o.elo_applied;
+  const eloJustApplied=row.coins_applied&&o&&!o.coins_applied;
   G.row=row; G.role=roleOf(row);
   if(plyChanged){ rebuild(row.moves||[]); G.sel=null; G.targets=[]; G.viewPly=null; }
   G.over = row.result ? {result:row.result,reason:row.reason||""} : outcome(G.state,G.keys);
@@ -1156,7 +1296,7 @@ function applyRow(row,force){
 
 async function maybeFinish(){
   const r=G&&G.row;
-  if(!r||!G.over||!r.rated||r.elo_applied||G.finishTried) return;
+  if(!r||!G.over||r.coins_applied||G.finishTried) return;
   if(r.white!==me&&r.black!==me) return;
   G.finishTried=true;
   const gid=r.id;
@@ -1194,7 +1334,7 @@ function askPromo(cands){
   const color=G.state.turn;
   for(const m of cands){
     const b=document.createElement("button");
-    b.innerHTML=`<span class="pc ${color}">${glyph(color+m.promo)}</span>`;
+    const sk=skinFor(color); b.innerHTML=`<span class="pc ${color}" data-skin="${sk}">${esc(glyphFor(sk,color+m.promo))}</span>`;
     b.onclick=()=>{ $("#promoModal").classList.add("hidden"); playMove(m); };
     box.appendChild(b);
   }
@@ -1284,7 +1424,7 @@ function render(){
     if(sq===chkSq) d.classList.add("chk");
     if(!viewing&&G.targets.includes(sq)){ d.classList.add("tgt"); if(s.board[sq]) d.classList.add("cap"); }
     const p=s.board[sq];
-    if(p){ const sp=document.createElement("span"); sp.className="pc "+p[0]; sp.textContent=glyph(p); d.appendChild(sp); }
+    if(p){ const sp=document.createElement("span"), sk=skinFor(p[0]); sp.className="pc "+p[0]; sp.dataset.skin=sk; sp.textContent=glyphFor(sk,p); d.appendChild(sp); }
     const rowOnScreen=G.flipped?7-r:r, colOnScreen=G.flipped?7-c:c;
     if(colOnScreen===0){ const x=document.createElement("span"); x.className="coord r"; x.textContent=8-r; d.appendChild(x); }
     if(rowOnScreen===7){ const x=document.createElement("span"); x.className="coord f"; x.textContent=FILES[c]; d.appendChild(x); }
@@ -1296,7 +1436,7 @@ function render(){
   const capBy={w:[],b:[]};
   for(let i=0;i<(viewing?G.viewPly:G.hist.length);i++){ const h=G.hist[i]; if(h.captured) capBy[opp(h.captured[0])].push(h.captured); }
   const order="QRBNP";
-  const capStr=c=>capBy[c].sort((a,b)=>order.indexOf(a[1])-order.indexOf(b[1])).map(glyph).join("");
+  const capStr=c=>capBy[c].sort((a,b)=>order.indexOf(a[1])-order.indexOf(b[1])).map(glyphBase).join("");
   const top=G.flipped?"w":"b", bot=G.flipped?"b":"w";
   const strip=(el,c)=>{
     const colorName=c==="w"?"White":"Black";
@@ -1337,7 +1477,12 @@ function render(){
   } else text=(G.state.turn==="w"?"White":"Black")+" to move";
   if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
   st.textContent=text;
-  $("#meta").textContent=G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+  let metaTxt=G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+  if(G.mode==="online"&&G.row.coins_applied&&G.role!=="s"){
+    const earned=G.role==="w"?G.row.white_coins:G.row.black_coins;
+    metaTxt+=earned>0?" · +"+earned+" 🪙":" · no coins (game too short)";
+  }
+  $("#meta").textContent=metaTxt;
 
   // invite box (host only, while waiting)
   const inv=$("#invite");
@@ -1365,8 +1510,37 @@ function render(){
   }
   mv.scrollTop=mv.scrollHeight;
 
+  $("#skinBtn2").classList.toggle("hidden",!myProf);
   $("#resignBtn").disabled=!!G.over||(G.mode==="online"&&(G.role==="s"||waiting));
 }
+
+
+/* ---------- shop ---------- */
+function drawShop(){
+  if(!myProf) return;
+  const owned=new Set(myProf.owned_skins||["classic"]);
+  $("#shopCoins").textContent="🪙 "+myProf.coins;
+  $("#skinGrid").innerHTML=SKINS.map(s=>{
+    const cell=(p,cls)=>`<div class="pcell ${cls}"><span class="pc ${p[0]}" data-skin="${s.id}">${esc(glyphFor(s.id,p))}</span></div>`;
+    const price=SKIN_PRICE[s.id], eq=myProf.skin===s.id;
+    const btn=eq?`<button class="sm" disabled>✓ Equipped</button>`
+      :owned.has(s.id)?`<button class="primary sm" data-act="equip" data-id="${s.id}">Equip</button>`
+      :`<button class="sm" data-act="buy" data-id="${s.id}" ${myProf.coins<price?"disabled":""}>Buy · 🪙 ${price}</button>`;
+    return `<div class="skincard ${eq?"on":""}"><div class="skinprev" data-skin="${s.id}">${cell("wK","l")}${cell("bN","d")}${cell("wQ","l")}${cell("bP","d")}</div><div class="skinname">${s.name}</div><div class="btnrow">${btn}</div></div>`;
+  }).join("");
+}
+function openShop(){ if(!myProf) return; setMsg($("#shopMsg"),"",""); drawShop(); $("#skinModal").classList.remove("hidden"); refreshMe().then(drawShop); }
+async function shopAct(act,id){
+  setMsg($("#shopMsg"),"Working…","muted");
+  const {error}=await sb.rpc(act==="buy"?"buy_skin":"equip_skin",{sid:id});
+  if(error){ setMsg($("#shopMsg"),error.message,"err"); await refreshMe(); drawShop(); return; }
+  await refreshMe(); drawShop(); if(G) render();
+  setMsg($("#shopMsg"),act==="buy"?"Purchased! Hit Equip to wear it.":"Equipped — your opponents will see it too.","ok");
+}
+$("#skinBtn").onclick=openShop; $("#skinBtn2").onclick=openShop;
+$("#skinClose").onclick=()=>$("#skinModal").classList.add("hidden");
+$("#skinModal").onclick=e=>{ if(e.target.id==="skinModal") $("#skinModal").classList.add("hidden"); };
+$("#skinGrid").onclick=e=>{ const b=e.target.closest("button[data-act]"); if(b&&!b.disabled) shopAct(b.dataset.act,b.dataset.id); };
 
 /* ---------- boot ---------- */
 (async function boot(){
