@@ -362,17 +362,13 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
 
   <!-- Sign in / create account -->
   <div id="auth" class="card authcard hidden">
-    <div style="text-align:center;margin-bottom:10px"><h1>♞ Supa Chess</h1><div class="muted small">Sign in to play online, add friends and climb the ladder.</div></div>
+    <div style="text-align:center;margin-bottom:10px"><h1>♞ Supa Chess</h1><div class="muted small">Pick a username and password to play online, add friends and climb the ladder.</div></div>
     <div class="tabs">
       <button id="tabIn" class="tab on">Sign in</button>
       <button id="tabUp" class="tab">Create account</button>
     </div>
-    <div id="upOnly" class="hidden">
-      <label>Username (3–16 letters, numbers or _)</label>
-      <input id="auUser" class="wide" maxlength="16" autocomplete="username">
-    </div>
-    <label>Email</label>
-    <input id="auEmail" type="email" class="wide" autocomplete="email">
+    <label>Username <span id="auUserHint" class="hidden">(3–16 letters, numbers or _)</span></label>
+    <input id="auUser" class="wide" maxlength="16" autocomplete="username" autocapitalize="none" spellcheck="false">
     <label>Password</label>
     <input id="auPass" type="password" class="wide" autocomplete="current-password">
     <div class="row" style="margin-top:14px">
@@ -380,6 +376,7 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
       <button id="auLocal">Play locally instead</button>
     </div>
     <p id="auMsg" class="small err" style="margin-bottom:0"></p>
+    <p class="small muted" style="margin:8px 0 0">No email needed. There's also no password reset, so remember your password.</p>
   </div>
 
   <!-- Lobby -->
@@ -484,8 +481,8 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
     <div class="small muted">…or pick an icon and color</div>
     <div class="emojis" id="emojiGrid"></div>
     <div class="colors" id="colorGrid"></div>
-    <label>Username</label>
-    <input id="profName" class="wide" maxlength="16">
+    <label>Username <span class="muted">(can't be changed — it's your login)</span></label>
+    <input id="profName" class="wide" maxlength="16" readonly>
     <div class="stats" id="profStats"></div>
     <div class="row">
       <button id="profSave" class="primary">Save</button>
@@ -503,6 +500,12 @@ grant execute on function public.finish_game(text) to authenticated;</pre>
    ============================================================ */
 const SUPABASE_URL = "https://bizgjrqzduhlmjazeook.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_ab7PwqFnON-CiiuAkHXnwQ_duMiH0P9";
+
+/* Players sign up with just a username + password. Supabase Auth needs an email-shaped
+   login, so we build a placeholder one (username@AUTH_EMAIL_DOMAIN). Nothing is ever sent
+   to it as long as "Confirm email" is OFF in Supabase. If Supabase rejects the domain as
+   invalid, change it to any domain you own. */
+const AUTH_EMAIL_DOMAIN = "supachess.app";
 
 /* ============================ CHESS ENGINE ============================ */
 const FILES = "abcdefgh";
@@ -814,7 +817,7 @@ async function onSession(session){
 function setAuthMode(up){
   signUpMode=up;
   $("#tabIn").classList.toggle("on",!up); $("#tabUp").classList.toggle("on",up);
-  $("#upOnly").classList.toggle("hidden",!up);
+  $("#auUserHint").classList.toggle("hidden",!up);
   $("#auGo").textContent=up?"Create account":"Sign in";
   $("#auPass").autocomplete=up?"new-password":"current-password";
   setMsg($("#auMsg"),"","err");
@@ -822,24 +825,29 @@ function setAuthMode(up){
 $("#tabIn").onclick=()=>setAuthMode(false);
 $("#tabUp").onclick=()=>setAuthMode(true);
 $("#auLocal").onclick=()=>openLocal();
-["#auEmail","#auPass","#auUser"].forEach(s=>$(s).addEventListener("keydown",e=>{ if(e.key==="Enter") $("#auGo").click(); }));
+["#auPass","#auUser"].forEach(s=>$(s).addEventListener("keydown",e=>{ if(e.key==="Enter") $("#auGo").click(); }));
 $("#auGo").onclick=async()=>{
-  const msg=$("#auMsg"), email=$("#auEmail").value.trim(), password=$("#auPass").value;
-  if(!email||!password){ setMsg(msg,"Enter your email and password.","err"); return; }
+  const msg=$("#auMsg"), username=$("#auUser").value.trim(), password=$("#auPass").value;
+  if(!username||!password){ setMsg(msg,"Enter your username and password.","err"); return; }
+  if(!/^[A-Za-z0-9_]{3,16}$/.test(username)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
+  const email=username.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN;
   $("#auGo").disabled=true; setMsg(msg,"Working…","muted");
   try{
     if(!signUpMode){
       const {error}=await sb.auth.signInWithPassword({email,password});
-      if(error) setMsg(msg,error.message,"err"); else setMsg(msg,"","");
+      if(error) setMsg(msg,/invalid login/i.test(error.message)?"Wrong username or password.":error.message,"err"); else setMsg(msg,"","");
     } else {
-      const username=$("#auUser").value.trim();
-      if(!/^[A-Za-z0-9_]{3,16}$/.test(username)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
       if(password.length<6){ setMsg(msg,"Password must be at least 6 characters.","err"); return; }
       const {data:taken}=await sb.from("profiles").select("id").eq("username_lc",username.toLowerCase()).maybeSingle();
       if(taken){ setMsg(msg,"That username is taken.","err"); return; }
       const {data,error}=await sb.auth.signUp({email,password,options:{data:{username}}});
-      if(error) setMsg(msg,error.message,"err");
-      else if(!data.session) setMsg(msg,"Account created — check your email to confirm it, then sign in.","ok");
+      if(error){
+        const m=error.message||"";
+        if(/already registered|already exists/i.test(m)) setMsg(msg,"That username is taken.","err");
+        else if(/invalid/i.test(m)&&/email/i.test(m)) setMsg(msg,"Supabase rejected the placeholder email domain ("+AUTH_EMAIL_DOMAIN+"). Change AUTH_EMAIL_DOMAIN at the top of the script to a domain you own.","err");
+        else setMsg(msg,m,"err");
+      }
+      else if(!data.session) setMsg(msg,"Account created, but Supabase is waiting for email confirmation. In your Supabase dashboard turn OFF Authentication → Sign In / Providers → Email → “Confirm email”, then delete this account’s user and sign up again.","err");
       else setMsg(msg,"","");
     }
   } finally { $("#auGo").disabled=false; }
@@ -896,13 +904,10 @@ $("#avFile").onchange=async e=>{
   e.target.value="";
 };
 $("#profSave").onclick=async()=>{
-  const name=$("#profName").value.trim(), msg=$("#profMsg");
-  if(!/^[A-Za-z0-9_]{3,16}$/.test(name)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
-  const patch={avatar:draftAv};
-  if(name!==myProf.username) patch.username=name;
+  const msg=$("#profMsg");
   setMsg(msg,"Saving…","muted");
-  const {error}=await sb.from("profiles").update(patch).eq("id",me);
-  if(error){ setMsg(msg,/duplicate|unique|23505/i.test(error.message+error.code)?"That username is taken.":error.message,"err"); return; }
+  const {error}=await sb.from("profiles").update({avatar:draftAv}).eq("id",me);
+  if(error){ setMsg(msg,error.message,"err"); return; }
   await refreshMe(); setMsg(msg,"Saved ✓","ok");
   if(lobbyVisible()){ loadSocial(); loadBoard(); }
 };
