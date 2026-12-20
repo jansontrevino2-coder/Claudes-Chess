@@ -599,6 +599,7 @@ grant execute on function public.advent_info() to authenticated;</pre>
     <div class="row" style="margin-top:14px">
       <button id="auGo" class="primary">Sign in</button>
       <button id="auLocal">Play locally instead</button>
+      <button id="auBot">Play the computer</button>
     </div>
     <p id="auMsg" class="small err" style="margin-bottom:0"></p>
     <p class="small muted" style="margin:8px 0 0">No email needed. There's also no password reset, so remember your password.</p>
@@ -612,6 +613,26 @@ grant execute on function public.advent_info() to authenticated;</pre>
     </div>
     <div class="lgrid">
       <div>
+        <div class="card" style="margin-bottom:14px">
+          <b>🤖 Play the computer</b>
+          <div class="opt">
+            <p class="muted small">Practice against a bot. Casual: no ELO change and no coins.</p>
+            <div class="row">
+              <select id="botLevel">
+                <option value="1">Beginner</option>
+                <option value="2">Casual</option>
+                <option value="3" selected>Club player</option>
+                <option value="4">Strong</option>
+              </select>
+              <select id="botColor">
+                <option value="random">Random color</option>
+                <option value="w">I play White</option>
+                <option value="b">I play Black</option>
+              </select>
+            </div>
+            <button id="botBtn" class="primary">Play bot</button>
+          </div>
+        </div>
         <div class="card" style="margin-bottom:14px">
           <b>Play online</b>
           <div class="opt">
@@ -691,6 +712,8 @@ grant execute on function public.advent_info() to authenticated;</pre>
         <button id="flipBtn">⇅ Flip</button>
         <button id="skinBtn2">🛒 Skins</button>
         <button id="addOppBtn" class="hidden">＋ Add friend</button>
+        <button id="undoBtn" class="hidden">↶ Undo</button>
+        <button id="rematchBtn" class="primary hidden">Play again</button>
         <button id="resignBtn" class="danger">Resign</button>
         <button id="leaveBtn">Leave</button>
       </div>
@@ -962,6 +985,123 @@ function outcome(s,keys){
   const k=posKey(s); let n=0; for(const x of keys) if(x===k) n++;
   if(n>=3) return {result:"1/2-1/2",reason:"threefold repetition"};
   return null;
+}
+
+
+/* ============================ BOT ENGINE ============================ */
+const PV={P:100,N:320,B:330,R:500,Q:900,K:0};
+const PST={
+P:[0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5, 5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
+N:[-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40, -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30, -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30, -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50],
+B:[-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10, -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10, -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20],
+R:[0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0],
+Q:[-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5, 0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
+K:[-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10, 20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20],
+E:[-50,-40,-30,-20,-20,-30,-40,-50, -30,-20,-10,0,0,-10,-20,-30, -30,-10,20,30,30,20,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,20,30,30,20,-10,-30, -30,-30,0,0,0,0,-30,-30, -50,-30,-30,-30,-30,-30,-30,-50]
+};
+const MATE=100000, BOT_TIMEOUT={};
+// static evaluation from the side to move's point of view
+function botEval(s){
+  const b=s.board; let npm=0;
+  for(let i=0;i<64;i++){ const p=b[i]; if(p&&p[1]!=="P"&&p[1]!=="K") npm+=PV[p[1]]; }
+  const eg=npm<=2600; let sc=0, bw=0, bb=0;
+  for(let i=0;i<64;i++){
+    const p=b[i]; if(!p) continue;
+    const t=p[1], w=p[0]==="w", idx=w?i:i^56;
+    const tab=t==="K"?(eg?PST.E:PST.K):PST[t];
+    const v=PV[t]+tab[idx];
+    sc+=w?v:-v;
+    if(t==="B"){ if(w) bw++; else bb++; }
+  }
+  if(bw>=2) sc+=30; if(bb>=2) sc-=30;
+  return s.turn==="w"?sc:-sc;
+}
+function movePriority(s,m){
+  const v=s.board[m.to]; let sc=0;
+  if(v) sc=10*PV[v[1]]-PV[s.board[m.from][1]]; else if(m.flag==="ep") sc=900;
+  if(m.promo) sc+=PV[m.promo];
+  return sc;
+}
+function botTick(ctx){ if((++ctx.nodes&1023)===0 && Date.now()>ctx.deadline) throw BOT_TIMEOUT; }
+function quiesce(s,alpha,beta,d,ctx){
+  botTick(ctx);
+  const stand=botEval(s);
+  if(d<=0||stand>=beta) return stand;
+  if(stand>alpha) alpha=stand;
+  const me=s.turn;
+  const caps=pseudo(s).filter(m=>s.board[m.to]||m.flag==="ep"||m.promo==="Q");
+  caps.sort((a,b)=>movePriority(s,b)-movePriority(s,a));
+  for(const m of caps){
+    const s2=apply(s,m);
+    if(attacked(s2.board,kingSq(s2,me),opp(me))) continue;
+    const sc=-quiesce(s2,-beta,-alpha,d-1,ctx);
+    if(sc>=beta) return sc;
+    if(sc>alpha) alpha=sc;
+  }
+  return alpha;
+}
+function negamax(s,depth,alpha,beta,ply,ctx){
+  botTick(ctx);
+  if(s.half>=100||insufficient(s)) return 0;
+  const chk=inCheck(s);
+  if(depth<=0&&!(chk&&ply<14)) return quiesce(s,alpha,beta,4,ctx);
+  const ls=legal(s);
+  if(!ls.length) return chk?-(MATE-ply):0;
+  if(depth<=0) depth=1;
+  ls.sort((a,b)=>movePriority(s,b)-movePriority(s,a));
+  let best=-Infinity;
+  for(const m of ls){
+    const sc=-negamax(apply(s,m),depth-1,-beta,-alpha,ply+1,ctx);
+    if(sc>best) best=sc;
+    if(sc>alpha) alpha=sc;
+    if(alpha>=beta) break;
+  }
+  return best;
+}
+const BOT_LEVELS={
+  1:{name:"Beginner",depth:1,noise:160,time:300,blunder:.12},
+  2:{name:"Casual",depth:2,noise:50,time:700,blunder:0},
+  3:{name:"Club player",depth:3,noise:12,time:1400,blunder:0},
+  4:{name:"Strong",depth:6,noise:0,time:2500,blunder:0}
+};
+function botChoose(s,keys,level){
+  const cfg=BOT_LEVELS[level]||BOT_LEVELS[3];
+  const ls=legal(s);
+  if(!ls.length) return null;
+  if(ls.length===1) return ls[0];
+  if(cfg.blunder&&Math.random()<cfg.blunder) return ls[Math.floor(Math.random()*ls.length)];
+  // moves that end the game right away (mate, or a draw by rule) are decided up front
+  const fixed=new Map();
+  for(const m of ls){
+    const s2=apply(s,m), oc=outcome(s2,keys.concat(posKey(s2)));
+    if(oc) fixed.set(m, oc.reason==="checkmate"?MATE:0);
+  }
+  for(const [m,sc] of fixed) if(sc===MATE) return m;
+  const ctx={nodes:0,deadline:Date.now()+cfg.time};
+  let order=ls.slice().sort((a,b)=>movePriority(s,b)-movePriority(s,a));
+  let scores=null;
+  for(let d=1;d<=cfg.depth;d++){
+    try{
+      const cur=new Map(); let alpha=-Infinity;
+      for(const m of order){
+        let sc;
+        if(fixed.has(m)) sc=fixed.get(m);
+        else sc=-negamax(apply(s,m),d-1,-Infinity,cfg.noise?Infinity:-alpha,1,ctx);
+        cur.set(m,sc);
+        if(!cfg.noise&&sc>alpha) alpha=sc;
+      }
+      scores=cur;
+      order=order.slice().sort((a,b)=>cur.get(b)-cur.get(a));
+      if(Math.abs(cur.get(order[0]))>MATE-100) break;   // forced mate found
+    }catch(e){ if(e!==BOT_TIMEOUT) throw e; break; }
+  }
+  if(!scores) return order[0];
+  let bestM=order[0], bestV=-Infinity;
+  for(const m of order){
+    const v=scores.get(m)+(cfg.noise?(Math.random()*2-1)*cfg.noise:0);
+    if(v>bestV){ bestV=v; bestM=m; }
+  }
+  return bestM;
 }
 
 /* ============================ APP ============================ */
@@ -1341,7 +1481,7 @@ $("#localBtn2").onclick=()=>openLocal();
 /* ---------- game state ---------- */
 function newG(mode,id){
   return {mode,id,row:null,role:"s",state:initial(),hist:[],keys:[posKey(initial())],
-          last:null,over:null,sel:null,targets:[],flipped:false,busy:false,viewPly:null,finishTried:false};
+          last:null,over:null,sel:null,targets:[],flipped:false,busy:false,viewPly:null,finishTried:false,bot:null,thinking:false};
 }
 
 function rebuild(moves){
@@ -1389,7 +1529,42 @@ function openLocal(){
   show("game"); render();
 }
 
+let botTimer=null;
+function openBot(level,pick){
+  teardown(); stopSearch(false,true);
+  history.replaceState(null,"",location.pathname);
+  if(pick==="random") pick=Math.random()<.5?"w":"b";
+  G=newG("bot",null); G.role=pick; G.flipped=pick==="b"; G.bot={level};
+  show("game"); render(); scheduleBot();
+}
+function scheduleBot(){
+  const g=G;
+  if(!g||g.mode!=="bot"||g.over||g.thinking||g.state.turn===g.role) return;
+  g.thinking=true; render();
+  clearTimeout(botTimer);
+  botTimer=setTimeout(()=>{
+    botTimer=null;
+    if(G!==g||g.over){ return; }
+    const m=botChoose(g.state,g.keys,g.bot.level);
+    g.thinking=false;
+    if(G!==g) return;
+    if(m) playMove(m); else render();
+  },400);
+}
+function undoBot(){
+  if(!G||G.mode!=="bot"||G.thinking) return;
+  const min=G.role==="b"?1:0;
+  let n=G.state.turn===G.role?2:1;           // take back my move and the bot's reply
+  if(G.hist.length-n<min) n=G.hist.length-min;
+  if(n<=0) return;
+  const moves=G.hist.slice(0,G.hist.length-n).map(x=>[x.m.from,x.m.to,x.m.promo||null]);
+  rebuild(moves);
+  G.over=null; G.sel=null; G.targets=[]; G.viewPly=null;
+  render(); scheduleBot();
+}
+
 function teardown(){
+  clearTimeout(botTimer); botTimer=null;
   if(channel&&sb){ sb.removeChannel(channel); channel=null; }
   clearInterval(pollTimer); pollTimer=null;
 }
@@ -1451,6 +1626,7 @@ async function maybeFinish(){
 function canMove(){
   if(!G||G.over||G.busy||G.viewPly!==null) return false;
   if(G.mode==="local") return true;
+  if(G.mode==="bot") return !G.thinking&&G.state.turn===G.role;
   const r=G.row;
   return r.white&&r.black&&G.role===G.state.turn;
 }
@@ -1487,15 +1663,20 @@ $("#profModal").onclick=e=>{ if(e.target.id==="profModal") $("#profModal").class
 
 async function playMove(m){
   const s=G.state, ls=legal(s);
+  m=ls.find(x=>x.from===m.from&&x.to===m.to&&(x.promo||null)===(m.promo||null))||m;   // same object as in ls, so SAN disambiguation is right
   const san=toSAN(s,m,ls);
   const captured=s.board[m.to]||(m.flag==="ep"?opp(s.turn)+"P":null);
   const s2=apply(s,m), keys=G.keys.concat(posKey(s2));
   const oc=outcome(s2,keys);
   const mv=[m.from,m.to,m.promo||null];
 
-  if(G.mode==="local"){
+  if(G.mode==="local"||G.mode==="bot"){
     G.state=s2; G.keys=keys; G.hist.push({san,m,captured}); G.last=m;
-    G.sel=null; G.targets=[]; G.over=oc; G.flipped=false; render(); return;
+    G.sel=null; G.targets=[]; G.over=oc; G.viewPly=null;
+    if(G.mode==="local") G.flipped=false;
+    render();
+    if(G.mode==="bot") scheduleBot();
+    return;
   }
 
   G.busy=true; G.sel=null; G.targets=[]; render();
@@ -1515,14 +1696,23 @@ async function playMove(m){
 function flash(t){ $("#status").textContent=t; setTimeout(render,2500); }
 
 $("#flipBtn").onclick=()=>{ G.flipped=!G.flipped; render(); };
+$("#undoBtn").onclick=undoBot;
+$("#rematchBtn").onclick=()=>{ if(G&&G.mode==="bot") openBot(G.bot.level,G.role==="w"?"b":"w"); };
+$("#botBtn").onclick=()=>{ setMsg($("#lobbyMsg"),"",""); openBot(+$("#botLevel").value,$("#botColor").value); };
+$("#auBot").onclick=()=>openBot(3,"random");
 $("#leaveBtn").onclick=()=>{
-  const wasLocal=G&&G.mode==="local";
+  const wasLocal=G&&(G.mode==="local"||G.mode==="bot");
   history.replaceState(null,"",location.pathname);
   if(wasLocal&&!me){ teardown(); G=null; show("auth"); } else goLobby();
 };
 $("#resignBtn").onclick=async()=>{
   if(!G||G.over) return;
   if(G.mode==="local"){ G.over={result:G.state.turn==="w"?"0-1":"1-0",reason:"resignation"}; return render(); }
+  if(G.mode==="bot"){
+    if(!confirm("Resign this game?")) return;
+    clearTimeout(botTimer); botTimer=null; G.thinking=false;
+    G.over={result:G.role==="w"?"0-1":"1-0",reason:"resignation"}; return render();
+  }
   if(G.role==="s") return;
   if(!confirm("Resign this game?")) return;
   const result=G.role==="w"?"0-1":"1-0";
@@ -1585,6 +1775,13 @@ function render(){
     let who;
     if(G.mode==="local"){
       who=`${avatarHTML(null,colorName,34)}<div><div class="name">${colorName}</div></div>`;
+    } else if(G.mode==="bot"){
+      if(c===G.role){
+        const nm=myProf?myProf.username:"You";
+        who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)} (you)</div><div class="sub">${colorName}${myProf?" · ELO "+myProf.elo:""}</div></div>`;
+      } else {
+        who=`${avatarHTML("emoji:🤖|#5d6d7e","Bot",34)}<div><div class="name">Computer</div><div class="sub">${colorName} · ${esc(BOT_LEVELS[G.bot.level].name)}</div></div>`;
+      }
     } else {
       const id=c==="w"?G.row.white:G.row.black;
       if(!id) who=`${avatarHTML(null,"?",34)}<div><div class="name muted">Waiting for player…</div><div class="sub">${colorName}</div></div>`;
@@ -1606,10 +1803,13 @@ function render(){
   if(G.over){
     const r=G.over.result;
     text=(r==="1-0"?"White wins":r==="0-1"?"Black wins":"Draw")+" — "+G.over.reason;
+    if(G.mode==="bot" && r!=="1/2-1/2") text=(((r==="1-0")===(G.role==="w"))?"You win":"Computer wins")+" — "+G.over.reason;
     st.classList.add("over");
   } else if(waiting){
     const inv=G.row.invited&&profCache.get(G.row.invited);
     text=inv?"Waiting for "+inv.username+" to accept…":G.row.host===me?"Waiting for your opponent to join…":"Waiting for the host…";
+  } else if(G.mode==="bot"){
+    text=G.thinking?"Computer is thinking…":inCheck(G.state)?"You are in check! Your move.":"Your move";
   } else if(G.mode==="online"&&G.role==="s"){
     text=(s.turn==="w"?"White":"Black")+" to move (spectating)";
   } else if(inCheck(G.state)){
@@ -1619,7 +1819,7 @@ function render(){
   } else text=(G.state.turn==="w"?"White":"Black")+" to move";
   if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
   st.textContent=text;
-  let metaTxt=G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+  let metaTxt=G.mode==="local"?"Local game":G.mode==="bot"?"Practice vs computer — no ELO or coins":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
   if(G.mode==="online"&&G.row.coins_applied&&G.role!=="s"){
     const earned=G.role==="w"?G.row.white_coins:G.row.black_coins;
     metaTxt+=earned>0?" · +"+earned+" 🪙":" · no coins (game too short)";
@@ -1653,6 +1853,9 @@ function render(){
   mv.scrollTop=mv.scrollHeight;
 
   $("#skinBtn2").classList.toggle("hidden",!myProf);
+  $("#undoBtn").classList.toggle("hidden",G.mode!=="bot");
+  $("#undoBtn").disabled=G.mode==="bot"&&(G.thinking||G.hist.length<(G.role==="b"?2:1));
+  $("#rematchBtn").classList.toggle("hidden",!(G.mode==="bot"&&G.over));
   $("#resignBtn").disabled=!!G.over||(G.mode==="online"&&(G.role==="s"||waiting));
 }
 
