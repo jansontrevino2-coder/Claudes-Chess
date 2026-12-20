@@ -80,7 +80,7 @@
   .player .sub{font-size:12px;color:var(--muted)}
   .delta.up{color:var(--accent)} .delta.down{color:var(--danger)}
   .captured{font-size:18px;letter-spacing:-2px;color:var(--muted)}
-  #board{width:var(--bs);height:var(--bs);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;user-select:none;touch-action:manipulation}
+  #board{width:var(--bs);height:var(--bs);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;user-select:none;touch-action:none}
   .sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
   .sq.l{background:var(--light)} .sq.d{background:var(--dark)}
   .sq.last::before{content:"";position:absolute;inset:0;background:rgba(255,220,60,.38)}
@@ -88,6 +88,10 @@
   .sq.chk::before{content:"";position:absolute;inset:0;background:radial-gradient(circle,rgba(255,40,40,.85) 0%,rgba(255,40,40,0) 70%)}
   .sq.tgt::after{content:"";position:absolute;width:30%;height:30%;border-radius:50%;background:rgba(20,80,20,.35)}
   .sq.tgt.cap::after{width:88%;height:88%;background:transparent;border:5px solid rgba(20,80,20,.35)}
+  .pc.dragging{opacity:.25}
+  #board.dragging,#board.dragging .sq{cursor:grabbing}
+  .sq.dragover{box-shadow:inset 0 0 0 4px rgba(255,255,255,.7)}
+  .dragghost{position:fixed;left:0;top:0;z-index:1000;pointer-events:none;display:flex;align-items:center;justify-content:center;filter:drop-shadow(0 8px 8px rgba(0,0,0,.45));will-change:transform}
   .pc{position:relative;z-index:1;font-size:calc(var(--bs) / 8 * .82);line-height:1;pointer-events:none}
   .pc.w{color:#fff;text-shadow:0 0 2px #000,0 0 2px #000,0 0 3px #000,0 1px 1px #000}
   .pc.b{color:#161616;text-shadow:0 0 1px rgba(255,255,255,.5)}
@@ -1732,6 +1736,74 @@ document.addEventListener("keydown",e=>{
   if(e.key==="ArrowRight"&&G.viewPly!==null){ G.viewPly++; if(G.viewPly>=G.hist.length) G.viewPly=null; render(); }
 });
 
+
+/* ---------- drag & drop (mouse + touch); click-to-move still works ---------- */
+let drag=null, suppressClick=false;
+const boardEl0=$("#board");
+function sqFromPoint(x,y){
+  const el=document.elementFromPoint(x,y), q=el&&el.closest&&el.closest("#board .sq");
+  return q?+q.dataset.sq:-1;
+}
+function clearDragOver(){ const o=boardEl0.querySelector(".sq.dragover"); if(o) o.classList.remove("dragover"); }
+function endDrag(){
+  if(!drag) return;
+  if(drag.ghost) drag.ghost.remove();
+  boardEl0.classList.remove("dragging"); clearDragOver();
+  drag=null;
+}
+boardEl0.addEventListener("pointerdown",e=>{
+  if(e.pointerType==="mouse"&&e.button!==0) return;
+  if(drag) endDrag();
+  if(!G||!canMove()) return;
+  const q=e.target.closest&&e.target.closest(".sq"); if(!q) return;
+  const sq=+q.dataset.sq, s=G.state, p=s.board[sq];
+  if(!p||p[0]!==s.turn||!(G.mode==="local"||p[0]===G.role)) return;   // not my piece: let the normal click handler run
+  e.preventDefault();
+  try{ boardEl0.setPointerCapture(e.pointerId); }catch(_){}
+  G.sel=sq; G.targets=legal(s).filter(m=>m.from===sq).map(m=>m.to);
+  drag={from:sq,id:e.pointerId,x0:e.clientX,y0:e.clientY,moved:false,ghost:null,size:q.getBoundingClientRect().width};
+  render();
+});
+boardEl0.addEventListener("pointermove",e=>{
+  if(!drag||e.pointerId!==drag.id) return;
+  if(!G||!canMove()){ endDrag(); render(); return; }
+  if(!drag.moved){
+    if(Math.hypot(e.clientX-drag.x0,e.clientY-drag.y0)<5) return;
+    const src=boardEl0.querySelector('.sq[data-sq="'+drag.from+'"] .pc');
+    if(!src){ endDrag(); return; }
+    const g=document.createElement("div");
+    g.className="dragghost"; g.style.width=g.style.height=drag.size+"px";
+    g.appendChild(src.cloneNode(true));
+    document.body.appendChild(g);
+    src.classList.add("dragging");
+    boardEl0.classList.add("dragging");
+    drag.ghost=g; drag.moved=true;
+  }
+  drag.ghost.style.transform="translate("+(e.clientX-drag.size/2)+"px,"+(e.clientY-drag.size/2)+"px) scale(1.15)";
+  clearDragOver();
+  const to=sqFromPoint(e.clientX,e.clientY);
+  if(to>=0&&G.targets.includes(to)){ const el=boardEl0.querySelector('.sq[data-sq="'+to+'"]'); if(el) el.classList.add("dragover"); }
+});
+boardEl0.addEventListener("pointerup",e=>{
+  if(!drag||e.pointerId!==drag.id) return;
+  const d=drag, to=d.moved?sqFromPoint(e.clientX,e.clientY):-1;
+  endDrag();
+  suppressClick=true; setTimeout(()=>{ suppressClick=false; },0);
+  try{ boardEl0.releasePointerCapture(e.pointerId); }catch(_){}
+  if(!G||!canMove()){ render(); return; }
+  if(d.moved&&to>=0&&to!==d.from){
+    const cands=legal(G.state).filter(m=>m.from===d.from&&m.to===to);
+    if(cands.length){
+      if(cands.length>1&&cands[0].promo) return askPromo(cands);
+      return playMove(cands[0]);
+    }
+  }
+  render();   // dropped off-board or on an illegal square: piece snaps back, stays selected
+});
+boardEl0.addEventListener("pointercancel",e=>{ if(drag&&e.pointerId===drag.id){ endDrag(); render(); } });
+boardEl0.addEventListener("click",e=>{ if(suppressClick){ e.stopPropagation(); e.preventDefault(); suppressClick=false; } },true);
+boardEl0.addEventListener("dragstart",e=>e.preventDefault());
+
 /* ---------- rendering ---------- */
 function stateAt(n){
   let s=initial(), last=null;
@@ -1751,6 +1823,7 @@ function render(){
     const sq=G.flipped?63-i:i, r=sq>>3, c=sq&7;
     const d=document.createElement("div");
     d.className="sq "+((r+c)%2===0?"l":"d");
+    d.dataset.sq=sq;
     if(last&&(sq===last.from||sq===last.to)) d.classList.add("last");
     if(!viewing&&sq===G.sel) d.classList.add("sel");
     if(sq===chkSq) d.classList.add("chk");
@@ -1763,6 +1836,8 @@ function render(){
     d.onclick=()=>onSquare(sq);
     boardEl.appendChild(d);
   }
+
+  if(drag&&drag.moved){ const el=boardEl.querySelector('.sq[data-sq="'+drag.from+'"] .pc'); if(el) el.classList.add("dragging"); }
 
   // player strips
   const capBy={w:[],b:[]};
