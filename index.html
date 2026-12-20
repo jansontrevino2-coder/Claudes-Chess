@@ -156,6 +156,28 @@
   .pc[data-skin="letters"].w,.pc[data-skin="emoji"].w{background:#f4f1e8;color:#1b1b1b;border:3px solid #1b1b1b}
   .pc[data-skin="letters"].b,.pc[data-skin="emoji"].b{background:#262626;color:#f4f1e8;border:3px solid #f4f1e8}
   .promo .pc[data-skin="letters"],.promo .pc[data-skin="emoji"]{width:56px;height:56px;font-size:26px}
+  /* ---------- holiday skin + advent calendar ---------- */
+  [data-skin="holiday"]{--light:#f3ead7;--dark:#5d8a6b}
+  .pc[data-skin="holiday"].w{color:#fff;text-shadow:0 0 3px #c0392b,0 0 9px #c0392b,0 1px 1px #5a0f0f}
+  .pc[data-skin="holiday"].b{color:#1e7a3a;text-shadow:0 0 2px #06280f,0 0 7px #ffd54a}
+  .advbanner{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;background:linear-gradient(120deg,#7d1a20,#1f4d32);border:1px solid #e8c96a55}
+  .advbanner b{font-size:16px}
+  .box.advent{width:min(94vw,520px)}
+  .adhead{position:relative;overflow:hidden;height:84px;border-radius:10px;background:linear-gradient(160deg,#0f2a1d,#1f4d32);display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+  .adhead h3{margin:0;font-size:20px;z-index:1} .adhead .small{z-index:1}
+  .snow i{position:absolute;top:-14px;color:#fff;opacity:.75;font-style:normal;animation:snowfall linear infinite;pointer-events:none}
+  @keyframes snowfall{to{transform:translateY(120px) rotate(180deg)}}
+  @media (prefers-reduced-motion:reduce){.snow{display:none}}
+  .doors{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-top:12px}
+  .door{aspect-ratio:1;padding:0;border-radius:10px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;border:2px solid #3d3b36;background:var(--panel2);color:var(--text);cursor:default;line-height:1.1}
+  .door .n{font-size:18px;font-weight:800} .door .r{font-size:11px;font-weight:600}
+  .door.locked{opacity:.4}
+  .door.avail{background:linear-gradient(160deg,#b02a30,#7d1a20);border-color:#e8c96a;color:#fff;cursor:pointer;box-shadow:0 0 10px rgba(232,201,106,.35)}
+  .door.avail:hover{filter:brightness(1.15)}
+  .door.today{animation:doorpulse 1.8s ease-in-out infinite}
+  @keyframes doorpulse{50%{box-shadow:0 0 18px rgba(232,201,106,.8)}}
+  @media (prefers-reduced-motion:reduce){.door.today{animation:none}}
+  .door.open{background:#1f3a2a;border-color:#3f7a54;color:#cfe9d6}
 </style>
 </head>
 <body>
@@ -440,10 +462,60 @@ revoke all on function public.finish_game(text) from public, anon;
 grant execute on function public.find_match()     to authenticated;
 grant execute on function public.leave_queue()    to authenticated;
 grant execute on function public.finish_game(text) to authenticated;
+-- ---------- holiday advent calendar ----------
+create table if not exists public.advent_claims (
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  year       int  not null,
+  day        int  not null check (day between 1 and 24),
+  coins      int  not null default 0,
+  skin       text,
+  created_at timestamptz not null default now(),
+  primary key (user_id, year, day)
+);
+alter table public.advent_claims enable row level security;
+drop policy if exists advent_select on public.advent_claims;
+create policy advent_select on public.advent_claims for select to authenticated using (user_id = auth.uid());
+revoke insert, update, delete on public.advent_claims from anon, authenticated;
+
+-- the server decides what day it is (New York time) so clocks can't be faked
+create or replace function public.advent_info() returns jsonb
+language sql stable as $$
+  select jsonb_build_object(
+    'year', extract(year  from (now() at time zone 'America/New_York'))::int,
+    'day',  case when extract(month from (now() at time zone 'America/New_York')) = 12
+                 then extract(day from (now() at time zone 'America/New_York'))::int else 0 end);
+$$;
+
+-- doors 1-23: 20 coins (50 on every 5th door). Door 24: 100 coins + the exclusive Holiday skin.
+-- Past doors can be opened late; every door can be opened once per year, through Dec 31.
+create or replace function public.open_advent_door(d int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid(); info jsonb := public.advent_info();
+  today int := (info->>'day')::int; yr int := (info->>'year')::int;
+  c int; sk text := null;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  if d is null or d &lt; 1 or d &gt; 24 then raise exception 'no such door'; end if;
+  if today = 0 or d &gt; today then raise exception 'that door is not open yet'; end if;
+  c := case when d = 24 then 100 when d % 5 = 0 then 50 else 20 end;
+  if d = 24 then sk := 'holiday'; end if;
+  insert into public.advent_claims(user_id, year, day, coins, skin) values (uid, yr, d, c, sk)
+    on conflict do nothing;
+  if not found then raise exception 'you already opened that door'; end if;
+  update public.profiles set coins = coins + c,
+    owned_skins = case when sk is not null and not (sk = any(owned_skins)) then array_append(owned_skins, sk) else owned_skins end
+    where id = uid;
+  return jsonb_build_object('coins', c, 'skin', sk);
+end $$;
+
 revoke all on function public.buy_skin(text)   from public, anon;
 revoke all on function public.equip_skin(text) from public, anon;
 grant execute on function public.buy_skin(text)   to authenticated;
-grant execute on function public.equip_skin(text) to authenticated;</pre>
+grant execute on function public.equip_skin(text) to authenticated;
+revoke all on function public.open_advent_door(int) from public, anon;
+grant execute on function public.open_advent_door(int) to authenticated;
+grant execute on function public.advent_info() to authenticated;</pre>
     <div class="row">
       <button id="copySql">Copy SQL</button>
     </div>
@@ -481,6 +553,10 @@ grant execute on function public.equip_skin(text) to authenticated;</pre>
 
   <!-- Lobby -->
   <div id="lobby" class="hidden">
+    <div id="advBanner" class="card advbanner hidden">
+      <div><b>🎄 Holiday advent calendar</b><div id="advBannerSub" class="small" style="opacity:.85"></div></div>
+      <button id="advOpen" class="primary">Open calendar</button>
+    </div>
     <div class="lgrid">
       <div>
         <div class="card" style="margin-bottom:14px">
@@ -579,6 +655,16 @@ grant execute on function public.equip_skin(text) to authenticated;</pre>
   </div>
 </div>
 
+<div id="adventModal" class="modal hidden">
+  <div class="box wide advent">
+    <div class="adhead"><div class="snow" id="snow"></div><h3>🎄 Advent calendar</h3><div class="small" id="advSub"></div></div>
+    <div id="doors" class="doors"></div>
+    <div id="advMsg" class="small" style="margin-top:12px;min-height:20px"></div>
+    <p class="muted small" style="margin:6px 0 0">Open a door each day for coins. Door 24 hides an exclusive Holiday skin. Missed doors can still be opened late, through Dec 31.</p>
+    <div class="row" style="margin-top:10px"><button id="advClose">Close</button></div>
+  </div>
+</div>
+
 <div id="promoModal" class="modal hidden"><div class="box"><b>Promote to</b><div class="promo" id="promoBtns"></div></div></div>
 
 <div id="profModal" class="modal hidden">
@@ -627,9 +713,9 @@ const HOLLOW = {K:"♔",Q:"♕",R:"♖",B:"♗",N:"♘",P:"♙"};
 const EMO = {K:"🤴",Q:"👸",R:"🏰",B:"🧙",N:"🐴",P:"🛡️"};
 const SKINS = [
   {id:"classic",name:"Classic"},{id:"outline",name:"Outline"},{id:"silver",name:"Silver & Gold"},
-  {id:"neon",name:"Neon"},{id:"fire",name:"Fire & Ice"},{id:"letters",name:"Tokens"},{id:"emoji",name:"Emoji"}
+  {id:"neon",name:"Neon"},{id:"fire",name:"Fire & Ice"},{id:"letters",name:"Tokens"},{id:"emoji",name:"Emoji"},{id:"holiday",name:"Holiday 🎄"}
 ];
-const SKIN_PRICE = {classic:0,outline:100,letters:150,emoji:200,silver:250,neon:400,fire:400}; // display only; the server holds the real prices
+const SKIN_PRICE = {classic:0,outline:100,letters:150,emoji:200,silver:250,neon:400,fire:400,holiday:null}; // display only; the server holds the real prices
 function glyphFor(id,p){
   const t=p[1];
   if(id==="outline") return (p[0]==="w"?HOLLOW:GLYPH)[t]+"\uFE0E";
@@ -888,6 +974,7 @@ async function schemaOk(){
     sb.from("friendships").select("id").limit(1),
     sb.from("queue").select("user_id").limit(1),
     sb.from("games").select("id,rated,invited,elo_applied,white_delta,coins_applied,white_coins").limit(1),
+    sb.from("advent_claims").select("day,coins,skin").limit(1),
   ]);
   return !r.some(x=>x.error && SCHEMA_ERR.test((x.error.message||"")+(x.error.code||"")));
 }
@@ -1064,7 +1151,7 @@ function route(){
   if(code) openOnline(code.toUpperCase()); else goLobby();
 }
 function goLobby(){
-  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe();
+  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe(); loadAdvent();
 }
 function lobbyPoll(){
   if(!me||!lobbyVisible()) return;
@@ -1525,6 +1612,7 @@ function drawShop(){
     const price=SKIN_PRICE[s.id], eq=myProf.skin===s.id;
     const btn=eq?`<button class="sm" disabled>✓ Equipped</button>`
       :owned.has(s.id)?`<button class="primary sm" data-act="equip" data-id="${s.id}">Equip</button>`
+      :price==null?`<button class="sm" disabled>🎁 Advent door 24</button>`
       :`<button class="sm" data-act="buy" data-id="${s.id}" ${myProf.coins<price?"disabled":""}>Buy · 🪙 ${price}</button>`;
     return `<div class="skincard ${eq?"on":""}"><div class="skinprev" data-skin="${s.id}">${cell("wK","l")}${cell("bN","d")}${cell("wQ","l")}${cell("bP","d")}</div><div class="skinname">${s.name}</div><div class="btnrow">${btn}</div></div>`;
   }).join("");
@@ -1541,6 +1629,58 @@ $("#skinBtn").onclick=openShop; $("#skinBtn2").onclick=openShop;
 $("#skinClose").onclick=()=>$("#skinModal").classList.add("hidden");
 $("#skinModal").onclick=e=>{ if(e.target.id==="skinModal") $("#skinModal").classList.add("hidden"); };
 $("#skinGrid").onclick=e=>{ const b=e.target.closest("button[data-act]"); if(b&&!b.disabled) shopAct(b.dataset.act,b.dataset.id); };
+
+/* ---------- advent calendar ---------- */
+const adv={year:0,day:0,claims:new Map()};
+async function loadAdvent(){
+  if(!me) return;
+  const {data:info}=await sb.rpc("advent_info");
+  if(!info) return;
+  adv.year=info.year; adv.day=info.day;
+  const {data:cl}=await sb.from("advent_claims").select("day,coins,skin").eq("year",adv.year);
+  adv.claims=new Map((cl||[]).map(c=>[c.day,c]));
+  renderAdvBanner();
+  if(!$("#adventModal").classList.contains("hidden")) drawAdvent();
+}
+const advReady=()=>{ let n=0; for(let d=1;d<=Math.min(24,adv.day);d++) if(!adv.claims.has(d)) n++; return n; };
+function renderAdvBanner(){
+  const b=$("#advBanner");
+  if(!adv.day){ b.classList.add("hidden"); return; }
+  b.classList.remove("hidden");
+  const n=advReady();
+  $("#advBannerSub").textContent=n?`${n} door${n>1?"s":""} ready to open!`:(adv.claims.size>=24?"You opened every door. Merry Christmas! 🎁":"All of today's doors are open. Come back tomorrow!");
+}
+function drawAdvent(){
+  $("#advSub").textContent=adv.day?`It's December ${adv.day}`:"Come back in December";
+  let h="";
+  for(let d=1;d<=24;d++){
+    const c=adv.claims.get(d);
+    if(c) h+=`<button class="door open" disabled><span class="n">${d}</span><span class="r">${c.skin?"🎁 +"+c.coins+"🪙":"+"+c.coins+"🪙"}</span></button>`;
+    else if(d<=adv.day) h+=`<button class="door avail ${d===adv.day?"today":""}" data-day="${d}"><span class="n">${d}</span><span class="r">${d===adv.day?"Today":"Open!"}</span></button>`;
+    else h+=`<button class="door locked" disabled><span class="n">${d}</span><span class="r">🔒</span></button>`;
+  }
+  $("#doors").innerHTML=h;
+}
+function openAdvent(){
+  if(!myProf) return;
+  const s=$("#snow");
+  if(!s.childElementCount) s.innerHTML=Array.from({length:22},()=>`<i style="left:${Math.random()*100}%;font-size:${8+Math.random()*10}px;animation-duration:${3+Math.random()*4}s;animation-delay:${-Math.random()*6}s">❄</i>`).join("");
+  setMsg($("#advMsg"),"","");
+  drawAdvent(); $("#adventModal").classList.remove("hidden");
+  loadAdvent();
+}
+async function openDoor(d){
+  setMsg($("#advMsg"),"Opening…","muted");
+  const {data,error}=await sb.rpc("open_advent_door",{d});
+  if(error){ setMsg($("#advMsg"),error.message,"err"); loadAdvent(); return; }
+  adv.claims.set(d,{day:d,coins:data.coins,skin:data.skin});
+  await refreshMe(); drawAdvent(); renderAdvBanner();
+  setMsg($("#advMsg"),`Door ${d}: +${data.coins} 🪙`+(data.skin?" and the exclusive Holiday skin! Equip it in the shop 🎁":""),"ok");
+}
+$("#advOpen").onclick=openAdvent;
+$("#advClose").onclick=()=>$("#adventModal").classList.add("hidden");
+$("#adventModal").onclick=e=>{ if(e.target.id==="adventModal") $("#adventModal").classList.add("hidden"); };
+$("#doors").onclick=e=>{ const b=e.target.closest("button[data-day]"); if(b) openDoor(+b.dataset.day); };
 
 /* ---------- boot ---------- */
 (async function boot(){
