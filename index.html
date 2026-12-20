@@ -151,7 +151,7 @@ create table if not exists public.profiles (
   username    text not null,
   username_lc text generated always as (lower(username)) stored,
   avatar      text,
-  elo         int  not null default 1200,
+  elo         int  not null default 0,
   wins        int  not null default 0,
   losses      int  not null default 0,
   draws       int  not null default 0,
@@ -160,6 +160,9 @@ create table if not exists public.profiles (
   constraint avatar_size  check (avatar is null or char_length(avatar) &lt; 40000)
 );
 create unique index if not exists profiles_username_lc_idx on public.profiles(username_lc);
+-- new players start at 0 ELO (also fixes tables created by an earlier version of this script)
+alter table public.profiles alter column elo set default 0;
+update public.profiles set elo = 0 where elo = 1200 and wins + losses + draws = 0;
 
 alter table public.profiles enable row level security;
 drop policy if exists profiles_select on public.profiles;
@@ -325,12 +328,12 @@ begin
   kb := case when bp.wins + bp.losses + bp.draws &lt; 20 then 40 else 24 end;
   dw := round(kw * (sw - ew));
   db := round(kb * ((1 - sw) - (1 - ew)));
-  update public.profiles set elo = greatest(100, elo + dw),
+  update public.profiles set elo = greatest(0, elo + dw),
     wins   = wins   + case when sw = 1   then 1 else 0 end,
     losses = losses + case when sw = 0   then 1 else 0 end,
     draws  = draws  + case when sw = 0.5 then 1 else 0 end
     where id = wp.id;
-  update public.profiles set elo = greatest(100, elo + db),
+  update public.profiles set elo = greatest(0, elo + db),
     wins   = wins   + case when sw = 0   then 1 else 0 end,
     losses = losses + case when sw = 1   then 1 else 0 end,
     draws  = draws  + case when sw = 0.5 then 1 else 0 end
