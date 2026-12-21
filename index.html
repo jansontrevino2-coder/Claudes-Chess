@@ -913,6 +913,10 @@ grant execute on function public.claim_daily() to authenticated;</pre>
       <button id="auLocal">Play locally instead</button>
       <button id="auBot">Play the computer</button>
     </div>
+    <div class="row" style="margin-top:8px">
+      <button id="auGuest">Continue as guest</button>
+      <span class="small muted">Play online instantly, no sign-up. Stays on this device.</span>
+    </div>
     <p id="auMsg" class="small err" style="margin-bottom:0"></p>
     <p class="small muted" style="margin:8px 0 0">No email needed. There's also no password reset, so remember your password.</p>
   </div>
@@ -1594,6 +1598,35 @@ $("#auGo").onclick=async()=>{
 };
 $("#signOutBtn").onclick=async()=>{ await sb.auth.signOut(); };
 
+/* ---------- guest mode ----------
+   A guest is a real (hidden-credential) account with a random Guest_xxxxxx name. The login is kept in
+   this browser so "Continue as guest" resumes the same guest; clearing site data loses it. */
+const GUEST_KEY="cu_guest";
+function isGuest(){ return !!(myProf&&/^Guest_[a-z0-9]{6}$/.test(myProf.username)); }
+function rnd(n){ const a=new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x=>"abcdefghijklmnopqrstuvwxyz0123456789"[x%36]).join(""); }
+$("#auGuest").onclick=async()=>{
+  const msg=$("#auMsg"); $("#auGuest").disabled=true; setMsg(msg,"Starting guest session…","muted");
+  try{
+    let g=null; try{ g=JSON.parse(localStorage.getItem(GUEST_KEY)||"null"); }catch(e){}
+    if(g&&g.u&&g.p){
+      const {error}=await sb.auth.signInWithPassword({email:g.u.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN,password:g.p});
+      if(!error){ setMsg(msg,"","");  return; }
+    }
+    for(let i=0;i<3;i++){
+      const u="Guest_"+rnd(6), p=rnd(24);
+      const {data,error}=await sb.auth.signUp({email:u.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN,password:p,options:{data:{username:u}}});
+      if(error){
+        if(/already registered|already exists/i.test(error.message||"")) continue;
+        setMsg(msg,error.message,"err"); return;
+      }
+      if(!data.session){ setMsg(msg,"Supabase is waiting for email confirmation. Turn OFF Authentication → Sign In / Providers → Email → “Confirm email”.","err"); return; }
+      try{ localStorage.setItem(GUEST_KEY,JSON.stringify({u,p})); }catch(e){}
+      setMsg(msg,"",""); return;
+    }
+    setMsg(msg,"Couldn't create a guest session. Try again.","err");
+  } finally { $("#auGuest").disabled=false; }
+};
+
 /* ---------- profiles ---------- */
 async function fetchProfiles(ids){
   ids=[...new Set(ids.filter(Boolean))]; if(!ids.length) return;
@@ -1612,7 +1645,7 @@ function renderTopbar(){
   if(!me||!myProf){ t.classList.add("hidden"); return; }
   t.classList.remove("hidden");
   $("#tbUser").innerHTML=avatarHTML(myProf.avatar,myProf.username,38)+
-    `<div><b>${esc(myProf.username)}</b><div class="small muted">ELO ${myProf.elo} · 🪙 ${myProf.coins} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
+    `<div><b>${esc(myProf.username)}</b>${isGuest()?' <span class="small muted">(guest)</span>':''}<div class="small muted">ELO ${myProf.elo} · 🪙 ${myProf.coins} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
 }
 
 /* ---------- profile editor ---------- */
