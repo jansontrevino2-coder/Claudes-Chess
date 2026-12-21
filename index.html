@@ -55,6 +55,17 @@
   .tab.on{background:var(--accent);border-color:var(--accent2);color:#10170a;font-weight:600}
 
   /* lobby */
+  #game.lesson .nl{display:none}
+  #game:not(.lesson) #lessonCard{display:none}
+  .lsprog{height:6px;background:var(--panel2,#3a3835);border-radius:3px;overflow:hidden;margin:8px 0 12px}
+  .lsprog i{display:block;height:100%;background:var(--accent);transition:width .3s}
+  .lsmsg{min-height:22px;margin:10px 0;font-weight:600}
+  .lsmsg.ok{color:#7fc97f}.lsmsg.bad{color:#e57373}
+  .lslist{display:grid;gap:10px}
+  .lsitem{display:flex;align-items:center;gap:12px;text-align:left;padding:12px 14px;width:100%}
+  .lsitem .ck{width:26px;height:26px;border-radius:50%;border:2px solid var(--accent);display:flex;align-items:center;justify-content:center;flex:none;font-size:14px}
+  .lsitem.done .ck{background:var(--accent);color:#10170a}
+  .lsitem small{display:block;opacity:.7;font-weight:400}
   .ltabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid var(--panel2,#3a3835);overflow-x:auto}
   .ltabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 14px;color:inherit;opacity:.7;white-space:nowrap;position:relative}
   .ltabs button.on{opacity:1;border-bottom-color:var(--accent);font-weight:600}
@@ -925,6 +936,7 @@ grant execute on function public.claim_daily() to authenticated;</pre>
       <button id="auGo" class="primary">Sign in</button>
       <button id="auLocal">Play locally instead</button>
       <button id="auBot">Play the computer</button>
+      <button id="auLearn">Learn chess</button>
     </div>
     <div class="row" style="margin-top:8px">
       <button id="auGuest">Continue as guest</button>
@@ -940,6 +952,7 @@ grant execute on function public.claim_daily() to authenticated;</pre>
       <button data-pane="play" class="on">Play</button>
       <button data-pane="tour">Tournaments</button>
       <button data-pane="social">Friends &amp; ranking</button>
+      <button data-pane="learn">Learn</button>
       <button data-pane="rewards">Rewards<span id="rwDot" class="dot hidden"></span></button>
     </nav>
     <section class="pane" id="pane-play">
@@ -1033,6 +1046,9 @@ grant execute on function public.claim_daily() to authenticated;</pre>
         </div>
       </div>
     </section>
+    <section class="pane hidden" id="pane-learn">
+      <div class="card"><b>Learn chess</b><p class="muted small" style="margin:4px 0 12px">Short interactive lessons. Nothing here affects your ELO or coins. <span id="lsCount"></span></p><div id="lessonList" class="lslist"></div></div>
+    </section>
     <section class="pane hidden" id="pane-rewards">
     <div id="dailyBanner" class="card hidden">
       <div class="shophead">
@@ -1057,7 +1073,8 @@ grant execute on function public.claim_daily() to authenticated;</pre>
       <div class="player" id="botPlayer"></div>
     </div>
     <div class="side">
-      <div class="card" style="margin:0">
+      <div class="card" id="lessonCard" style="margin:0"></div>
+      <div class="card nl" style="margin:0">
         <div id="status"></div>
         <div id="meta" class="small muted" style="margin-top:4px"></div>
         <div id="invite" class="codebox hidden">
@@ -1069,10 +1086,10 @@ grant execute on function public.claim_daily() to authenticated;</pre>
           </div>
         </div>
       </div>
-      <div class="card" style="margin:0">
+      <div class="card nl" style="margin:0">
         <div id="moves"></div>
       </div>
-      <div class="row">
+      <div class="row nl">
         <button id="flipBtn">⇅ Flip</button>
         <button id="skinBtn2">🛒 Skins</button>
         <button id="addOppBtn" class="hidden">＋ Add friend</button>
@@ -1081,6 +1098,12 @@ grant execute on function public.claim_daily() to authenticated;</pre>
       </div>
     </div>
   </div>
+</div>
+
+<div id="lessonModal" class="modal hidden">
+  <div class="box wide"><h3 style="margin:0 0 4px">Learn chess</h3><p class="muted small" style="margin:0 0 12px">Short interactive lessons. No account needed.</p>
+    <div id="lessonListM" class="lslist"></div>
+    <div class="row" style="margin-top:12px"><button id="lessonModalClose">Close</button></div></div>
 </div>
 
 <div id="skinModal" class="modal hidden">
@@ -1734,7 +1757,7 @@ function stopPresence(){ if(presence&&sb){ sb.removeChannel(presence); } presenc
 /* ---------- lobby ---------- */
 function route(){
   const qs=new URLSearchParams(location.search), code=qs.get("game"), tc=qs.get("tournament");
-  if(code) openOnline(code.toUpperCase(),qs.get("watch")==="1");
+  if(code) openOnline(code.toUpperCase());
   else if(tc){ goLobby(); history.replaceState(null,"",location.pathname); openTournament(tc.toUpperCase()); }
   else goLobby();
 }
@@ -1891,20 +1914,21 @@ function rebuild(moves){
   G.state=s; G.hist=hist; G.keys=keys; G.last=last;
 }
 
-async function openOnline(id,spectate){
+async function openOnline(id,watch){
   setMsg($("#lobbyMsg"),"","err");
   const back=msg=>{ setMsg($("#lobbyMsg"),msg,"err"); history.replaceState(null,"",location.pathname); goLobby(); };
   const {data,error}=await sb.from("games").select("*").eq("id",id).maybeSingle();
   if(error) return back("Error: "+error.message);
   if(!data) return back("No game found with code "+id+". Check the code with your host.");
   let row=data;
-  if(row.white!==me && row.black!==me && !spectate){
+  const full=!!(row.white&&row.black);
+  if(row.white!==me && row.black!==me && !(watch||full)){
     const seat = !row.white ? "white" : !row.black ? "black" : null;
     if(seat){
       const {data:upd}=await sb.from("games").update({[seat]:me,updated_at:new Date().toISOString()}).eq("id",id).is(seat,null).select();
       if(upd&&upd[0]) row=upd[0]; else { const r=await sb.from("games").select("*").eq("id",id).single(); row=r.data; }
     }
-    if(!row || (row.white!==me && row.black!==me)) return back("That game is full or not open to you — ask your host for a new code.");
+    if(!row || (row.white!==me && row.black!==me)) return back("That game isn't open to you — ask your host for a new code.");
   }
   await fetchProfiles([row.white,row.black]);
   loadSocial();
@@ -1912,7 +1936,7 @@ async function openOnline(id,spectate){
   G=newG("online",id);
   G.row=row;
   G.flipped = row.black===me;
-  G.spectating = !!spectate && row.white!==me && row.black!==me;
+  G.watch = row.white!==me && row.black!==me;
   applyRow(row,true);
   show("game");
   subscribe(id);
@@ -2034,6 +2058,7 @@ async function maybeFinish(){
 function canMove(){
   if(!G||G.over||G.busy||G.viewPly!==null) return false;
   if(G.mode==="local") return true;
+  if(G.mode==="lesson") return !!G.lesson&&!G.lesson.done&&G.state.turn===G.role;
   if(G.mode==="bot") return G.state.turn===G.role;
   const r=G.row;
   return r.white&&r.black&&G.role===G.state.turn;
@@ -2077,6 +2102,7 @@ async function playMove(m){
   const oc=outcome(s2,keys);
   const mv=[m.from,m.to,m.promo||null];
 
+  if(G.mode==="lesson") return lessonMove(m,s,s2,keys,san,captured);
   if(G.mode==="local"||G.mode==="bot"){
     G.state=s2; G.keys=keys; G.hist.push({san,m,captured}); G.last=m;
     G.sel=null; G.targets=[]; G.over=oc; G.viewPly=null;
@@ -2130,7 +2156,7 @@ $("#addOppBtn").onclick=async()=>{
   if(id && await addFriendById(id,p?p.username:"player")){ $("#addOppBtn").classList.add("hidden"); $("#addOppBtn").dataset.sent="1"; }
 };
 document.addEventListener("keydown",e=>{
-  if(!G||e.target.matches("input,textarea")) return;
+  if(!G||G.mode==="lesson"||e.target.matches("input,textarea")) return;
   if(e.key==="ArrowLeft"){ const cur=G.viewPly===null?G.hist.length:G.viewPly; G.viewPly=Math.max(0,cur-1); render(); }
   if(e.key==="ArrowRight"&&G.viewPly!==null){ G.viewPly++; if(G.viewPly>=G.hist.length) G.viewPly=null; render(); }
 });
@@ -2144,6 +2170,7 @@ function stateAt(n){
 
 function render(){
   if(!G) return;
+  $("#game").classList.toggle("lesson",G.mode==="lesson");
   const viewing=G.viewPly!==null;
   let s=G.state,last=G.last;
   if(viewing){ const v=stateAt(G.viewPly); s=v.s; last=v.last; }
@@ -2176,7 +2203,10 @@ function render(){
   const strip=(el,c)=>{
     const colorName=c==="w"?"White":"Black";
     let who;
-    if(G.mode==="bot"){
+    if(G.mode==="lesson"){
+      if(c===G.role){ const nm=myProf?myProf.username:"You"; who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)}${myProf?" (you)":""}</div><div class="sub">${colorName}</div></div>`; }
+      else who=`${avatarHTML("emoji:🎓|#566573","Coach",34)}<div><div class="name">Coach</div><div class="sub">${colorName}</div></div>`;
+    } else if(G.mode==="bot"){
       if(c===G.bot.color) who=`${avatarHTML("emoji:🤖|#566573","Computer",34)}<div><div class="name">Computer</div><div class="sub">${colorName} · ${({easy:"Easy",medium:"Medium",hard:"Hard"})[G.bot.level]}</div></div>`;
       else{ const nm=myProf?myProf.username:"You"; who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)} (you)</div><div class="sub">${colorName}</div></div>`; }
     } else if(G.mode==="local"){
@@ -2194,6 +2224,7 @@ function render(){
     el.innerHTML=`<div class="who">${who}</div><span class="captured">${capStr(c)}</span>`;
   };
   strip($("#topPlayer"),top); strip($("#botPlayer"),bot);
+  if(G.mode==="lesson"){ lessonUI(); return; }
 
   // status
   const st=$("#status"); st.classList.remove("over");
@@ -2218,13 +2249,13 @@ function render(){
   if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
   st.textContent=text;
   let metaTxt=G.mode==="bot"?"Vs computer ("+G.bot.level+") — no ELO or coins":G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
-  if(G.mode==="online"&&G.row.tournament_id) metaTxt="Tournament match — winner advances"+(G.over&&G.over.result==="1/2-1/2"?" · draw: replay with swapped colours (see the bracket)":"");
+  if(G.mode==="online"&&G.role==="s") metaTxt=(G.row.tournament_id?"Tournament match":G.row.rated?"Rated game":"Casual game")+" — you're spectating";
+  else if(G.mode==="online"&&G.row.tournament_id) metaTxt="Tournament match — winner advances"+(G.over&&G.over.result==="1/2-1/2"?" · draw: replay with swapped colours (see the bracket)":"");
   $("#leaveBtn").textContent=G.mode==="online"&&G.row.tournament_id?"Back to bracket":"Leave";
   if(G.mode==="online"&&G.row.coins_applied&&G.role!=="s"&&!G.row.tournament_id){
     const earned=G.role==="w"?G.row.white_coins:G.row.black_coins;
     metaTxt+=earned>0?" · +"+earned+" 🪙":" · no coins (game too short)";
   }
-  if(G.mode==="online"&&G.role==="s") metaTxt+=" · 👁 spectating";
   $("#meta").textContent=metaTxt;
 
   // invite box (host only, while waiting)
@@ -2372,7 +2403,7 @@ $("#dailyBtn").onclick=async()=>{
 
 /* ---------- lobby tabs ---------- */
 function lobbyTab(n){
-  if(!["play","tour","social","rewards"].includes(n)) n="play";
+  if(!["play","tour","social","learn","rewards"].includes(n)) n="play";
   document.querySelectorAll("#lobbyTabs button").forEach(b=>b.classList.toggle("on",b.dataset.pane===n));
   document.querySelectorAll("#lobby .pane").forEach(x=>x.classList.toggle("hidden",x.id!=="pane-"+n));
   try{ localStorage.setItem("cu_tab",n); }catch(e){}
@@ -2496,19 +2527,19 @@ function tMatchCard(m,r,seeds,games){
   };
   let foot;
   if(!m||m.status==="pending") foot=`<span>Waiting</span>`;
-  else if(m.status==="done") foot=`<span>${m.p2?"Final result":"Bye"}</span>`;
+  else if(m.status==="done") foot=`<span>${m.p2?"Final result":"Bye"}</span>${m.p2&&m.game_id?`<button class="sm" data-act="watch" data-gid="${esc(m.game_id)}">Replay</button>`:""}`;
   else if(mine){
     const g=games.get(m.game_id), idle=g&&!g.result&&Date.now()-new Date(g.updated_at)>10*60*1000&&(g.ply%2===0?g.white:g.black)!==me;
     foot=`<span>${m.draws?"Replay #"+(m.draws+1):"Your match"}</span><span><button class="primary sm" data-act="play" data-gid="${esc(m.game_id)}">Play</button>${idle?` <button class="sm" data-act="claim" data-mid="${m.id}">Claim win</button>`:""}</span>`;
-  } else foot=`<span>In progress${m.draws?" · replay #"+(m.draws+1):""}</span>${m.game_id?`<span><button class="sm" data-act="watch" data-gid="${esc(m.game_id)}">👁 Watch</button></span>`:""}`;
+  } else foot=`<span>In progress${m.draws?" · replay #"+(m.draws+1):""}</span>${m.game_id?`<button class="primary sm" data-act="watch" data-gid="${esc(m.game_id)}">Watch</button>`:""}`;
   return `<div class="bm ${mine&&m.status==="playing"?"mine":""}">${row(m?m.p1:null)}${row(m?m.p2:null)}<div class="bf">${foot}</div></div>`;
 }
 
 $("#tBody").addEventListener("click",async e=>{
   const b=e.target.closest("button[data-act]"); if(!b||b.disabled) return;
   const act=b.dataset.act, code=tView;
+  if(act==="watch"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid,true); return; }
   if(act==="play"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid); return; }
-  if(act==="watch"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid+"&watch=1"); openOnline(b.dataset.gid,true); return; }
   if(act==="copy"){ navigator.clipboard.writeText(code); b.textContent="Copied ✓"; return; }
   if(act==="cancel"&&!confirm("Cancel this tournament?")) return;
   const calls={join:["join_tournament",{p_code:code}],leave:["leave_tournament",{p_code:code}],start:["start_tournament",{p_code:code}],
@@ -2519,6 +2550,146 @@ $("#tBody").addEventListener("click",async e=>{
   tMsg(act==="start"?"Tournament started — good luck!":"","ok");
   await tLoad(); loadMyTournaments();
 });
+
+/* LESSONS-DATA */
+function fromFEN(fen){
+  const [pl,tn,ca,ep]=fen.split(" "), b=Array(64).fill(null); let i=0;
+  for(const ch of pl){
+    if(ch==="/") continue;
+    if(/\d/.test(ch)){ i+=+ch; continue; }
+    b[i++]=(ch===ch.toUpperCase()?"w":"b")+ch.toUpperCase();
+  }
+  const epi=ep&&ep!=="-"?(8-+ep[1])*8+FILES.indexOf(ep[0]):-1;
+  return {board:b,turn:tn||"w",castle:{wK:/K/.test(ca||"")?1:0,wQ:/Q/.test(ca||"")?1:0,bK:/k/.test(ca||"")?1:0,bQ:/q/.test(ca||"")?1:0},ep:epi,half:0,full:1};
+}
+/* step: {fen,text, ok:[coords]|"any"|"mate"|null(info), hint, win, wrong} — coords like "e2e4", promotion "e7e8q" */
+const LESSONS=[
+ {id:"pieces",title:"How the pieces move",sub:"Rook, bishop, queen, knight, pawn and king",steps:[
+  {fen:"4k3/8/8/8/3R4/8/8/4K3 w - - 0 1",text:"<b>The rook</b> moves any number of squares in a straight line: up, down, left or right. Tap the rook to see where it can go, and try a move.",ok:null},
+  {fen:"4k3/8/8/8/3R2p1/8/8/4K3 w - - 0 1",text:"Pieces capture by moving onto an enemy piece. <b>Capture the black pawn</b> with your rook.",ok:["d4g4"],hint:"The pawn is on the same rank as your rook.",win:"Rooks love open lines."},
+  {fen:"4k3/8/8/8/3B4/8/8/4K3 w - - 0 1",text:"<b>The bishop</b> moves any number of squares diagonally, so it always stays on one colour of square. Tap it and explore.",ok:null},
+  {fen:"4k3/6n1/8/8/3B4/8/8/4K3 w - - 0 1",text:"<b>Capture the black knight</b> with your bishop.",ok:["d4g7"],hint:"Follow the diagonal up and to the right.",win:"Diagonal sniping."},
+  {fen:"4k3/8/8/8/3Q4/8/8/4K3 w - - 0 1",text:"<b>The queen</b> is the strongest piece: she moves like a rook and a bishop combined. Tap her to explore.",ok:null},
+  {fen:"4k3/r7/8/8/3Q4/8/8/4K3 w - - 0 1",text:"<b>Capture the black rook</b> with your queen.",ok:["d4a7"],hint:"Go diagonally up and to the left.",win:"The queen reaches almost everything."},
+  {fen:"4k3/8/8/8/3N4/8/8/4K3 w - - 0 1",text:"<b>The knight</b> jumps in an L-shape: two squares one way, then one square sideways. It is the only piece that can jump over others. Tap it to explore.",ok:null},
+  {fen:"4k3/8/8/5p2/3N4/8/8/4K3 w - - 0 1",text:"<b>Capture the black pawn</b> with your knight.",ok:["d4f5"],hint:"Two squares right, one square up.",win:"Knights are tricky!"},
+  {fen:"4k3/8/8/3n4/4P3/8/8/4K3 w - - 0 1",text:"<b>The pawn</b> moves forward one square (two from its starting square) but captures diagonally forward. <b>Capture the knight</b> with your pawn.",ok:["e4d5"],hint:"Pawns capture one square diagonally forward.",win:"Pawns capture differently from how they move."},
+  {fen:"8/8/8/4p3/4K3/8/8/7k w - - 0 1",text:"<b>The king</b> moves one square in any direction. He is the most important piece: lose him and the game is over. <b>Capture the undefended pawn</b> with your king.",ok:["e4e5"],hint:"The pawn is directly in front of your king.",win:"The king can capture too, as long as the square is safe."}
+ ]},
+ {id:"special",title:"Special moves",sub:"Castling, en passant and promotion",steps:[
+  {fen:"4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1",text:"<b>Castling</b> tucks your king to safety and activates a rook, all in one move. Move the king two squares toward a rook. <b>Castle kingside</b> (toward the h-file rook).",ok:["e1g1"],hint:"Move the king from e1 to g1.",win:"The rook jumped over to f1 automatically."},
+  {fen:"4k3/8/8/8/8/8/8/R3K2R w KQ - 0 1",text:"Now <b>castle queenside</b> (toward the a-file rook).",ok:["e1c1"],hint:"Move the king from e1 to c1.",win:"You can't castle if the king or that rook has moved, or if the king passes through check."},
+  {fen:"4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1",text:"<b>En passant:</b> if an enemy pawn jumps two squares and lands beside your pawn, you may capture it as if it had moved only one square, but only on the very next move. Black just played d7-d5. <b>Capture it en passant.</b>",ok:["e5d6"],hint:"Move your pawn to d6, the square the black pawn jumped over.",win:"The d5 pawn disappeared even though you landed on d6."},
+  {fen:"6k1/4P3/8/8/8/8/8/4K3 w - - 0 1",text:"<b>Promotion:</b> a pawn that reaches the far side turns into a queen, rook, bishop or knight. <b>Push the pawn and promote to a queen.</b>",ok:["e7e8q"],hint:"Move to e8 and choose the queen.",win:"Almost always, queen is the best choice."}
+ ]},
+ {id:"check",title:"Check, checkmate and stalemate",sub:"How a game is won, lost or drawn",steps:[
+  {fen:"7k/8/8/8/8/8/8/r3K3 w - - 0 1",text:"<b>Check</b> means a king is under attack. You must get out of check immediately. The black rook attacks your king, so <b>move the king to safety</b>.",ok:"any",hint:"Step off the first rank, to one of the squares the rook doesn't cover.",win:"Way one: move away."},
+  {fen:"7k/8/8/8/8/5n2/8/4KR2 w - - 0 1",text:"The second way out is to <b>capture the checking piece</b>. The knight on f3 is attacking your king. Take it with the rook.",ok:["f1f3"],hint:"Your rook can capture straight up the f-file.",win:"Way two: capture the attacker."},
+  {fen:"7k/8/8/8/8/8/3B4/r3K3 w - - 0 1",text:"The third way is to <b>block</b> the attack with another piece (this doesn't work against knights). <b>Block the rook</b> with your bishop.",ok:["d2c1"],hint:"Put the bishop between the rook and the king.",win:"Way three: block."},
+  {fen:"6k1/5ppp/8/8/8/8/8/R3K3 w - - 0 1",text:"<b>Checkmate</b> is check with no way out, and it wins the game. Black's king is trapped behind its own pawns. <b>Deliver checkmate in one move.</b>",ok:"mate",hint:"Slide the rook to the back rank.",win:"Checkmate! This is called a back-rank mate."},
+  {fen:"7k/8/5K2/8/8/8/8/6Q1 w - - 0 1",text:"Checkmate with a queen and king working together. <b>Find the mate in one.</b>",ok:"mate",hint:"Put the queen next to the black king, protected by your own king.",win:"The queen is guarded by the king, so it can't be captured."},
+  {fen:"7k/R7/8/8/8/8/8/1R2K3 w - - 0 1",text:"Two rooks can mate by themselves: one cuts off a rank and the other gives check on the edge. <b>Find the mate in one.</b>",ok:"mate",hint:"The rook on a7 already covers the 7th rank.",win:"The rook ladder: a classic."},
+  {fen:"7k/5K2/8/8/8/8/8/6Q1 w - - 0 1",text:"<b>Stalemate</b> is when the player to move has no legal move but is <em>not</em> in check. It's a draw. Be careful: some moves here stalemate Black instead of winning. <b>Find checkmate.</b>",ok:"mate",hint:"The queen must give check, protected by your king.",win:"Winning positions can be thrown away by stalemate, so always check that your opponent still has a move."}
+ ]},
+ {id:"tactics",title:"Basic tactics",sub:"Forks, pins and free pieces",steps:[
+  {fen:"4k3/8/8/8/8/8/8/3RK3 w - - 0 1",text:"Before the tactics, one rule: <b>always check whether a piece is protected</b> before taking it. Tap around, then press Next.",ok:null},
+  {fen:"4k3/8/8/3q4/8/8/8/3RK3 w - - 0 1",text:"The black queen is hanging: nothing protects it. <b>Win it with your rook.</b>",ok:["d1d5"],hint:"Your rook looks straight up the d-file.",win:"A free queen!"},
+  {fen:"r3k3/8/4N3/8/8/8/8/4K3 w - - 0 1",text:"<b>A fork</b> is one move that attacks two pieces at once. Knights are great at it. Find the move that attacks <b>both the king and the rook</b>.",ok:["e6c7"],hint:"Look at c7.",win:"Check! Black must save the king, then you take the rook."},
+  {fen:"4k3/3n4/8/8/8/8/4B3/4K3 w - - 0 1",text:"<b>A pin</b> freezes a piece because moving it would expose something more valuable behind it. <b>Pin the black knight</b> to its king with your bishop.",ok:["e2b5"],hint:"The bishop should sit on the diagonal b5-c6-d7-e8.",win:"The knight can't move without exposing the king."}
+ ]},
+ {id:"opening",title:"Opening principles",sub:"Centre, develop, castle",steps:[
+  {fen:"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",text:"<b>1. Control the centre.</b> Pawns on e4 or d4 claim the middle squares and free your bishops and queen. Play one of them.",ok:["e2e4","d2d4"],hint:"Move the pawn in front of your king or queen two squares.",win:"A strong start."},
+  {fen:"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",text:"<b>2. Develop your pieces.</b> Bring knights and bishops out early instead of moving the same piece twice. Develop a knight.",ok:["g1f3","b1c3"],hint:"Knights belong on f3 and c3.",win:"Knights toward the centre."},
+  {fen:"r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",text:"<b>3. Castle early.</b> It safeguards your king and brings a rook into play. The squares between king and rook are clear, so <b>castle kingside</b>.",ok:["e1g1"],hint:"Move the king two squares toward the h1 rook.",win:"The king is safe and the rook is active. That's the Italian Game, one of the oldest openings."}
+ ]}
+];
+/* /LESSONS-DATA */
+
+/* ---------- lessons ---------- */
+const LS_KEY="cu_lessons";
+function lsDone(){ try{ return JSON.parse(localStorage.getItem(LS_KEY)||"{}")||{}; }catch(e){ return {}; } }
+function lsMark(id){ const d=lsDone(); d[id]=1; try{ localStorage.setItem(LS_KEY,JSON.stringify(d)); }catch(e){} }
+function lessonListHTML(){
+  const d=lsDone();
+  return LESSONS.map(L=>`<button class="lsitem ${d[L.id]?"done":""}" data-lesson="${L.id}"><span class="ck">${d[L.id]?"✓":""}</span><span><b>${esc(L.title)}</b><small>${esc(L.sub)} · ${L.steps.length} steps</small></span></button>`).join("");
+}
+function drawLessons(){
+  const h=lessonListHTML(); $("#lessonList").innerHTML=h; $("#lessonListM").innerHTML=h;
+  const n=Object.keys(lsDone()).filter(k=>LESSONS.some(L=>L.id===k)).length;
+  $("#lsCount").textContent=n+" of "+LESSONS.length+" completed.";
+}
+function openLesson(id){
+  const L=LESSONS.find(x=>x.id===id); if(!L) return;
+  $("#lessonModal").classList.add("hidden");
+  teardown(); stopSearch&&stopSearch(false,true);
+  history.replaceState(null,"",location.pathname);
+  G=newG("lesson",null); G.lesson={L,i:0,done:false,msg:"",tone:"",timer:null};
+  show("game"); lessonStart(0);
+}
+function lessonStep(){ return G.lesson.L.steps[G.lesson.i]; }
+function lessonStart(i){
+  const ls=G.lesson; clearTimeout(ls.timer); ls.i=i; ls.done=false; ls.msg=""; ls.tone="";
+  const st=lessonStep(), s=fromFEN(st.fen);
+  G.state=s; G.role=s.turn; G.keys=[posKey(s)]; G.hist=[]; G.last=null; G.over=null; G.sel=null; G.targets=[]; G.flipped=s.turn==="b"; G.viewPly=null;
+  render();
+}
+const lsCoord=m=>sqName(m.from)+sqName(m.to)+(m.promo?m.promo.toLowerCase():"");
+function lessonMove(m,s,s2,keys){
+  const ls=G.lesson, st=lessonStep();
+  G.sel=null; G.targets=[];
+  if(st.ok===null){
+    G.state=s2; G.last=m; G.keys=keys; ls.msg="Nice! The board will reset so you can keep exploring."; ls.tone="ok";
+    const idx=ls.i; clearTimeout(ls.timer);
+    ls.timer=setTimeout(()=>{ if(G&&G.mode==="lesson"&&G.lesson===ls&&ls.i===idx&&!ls.done){ const s0=fromFEN(st.fen); G.state=s0; G.last=null; G.keys=[posKey(s0)]; ls.msg=""; render(); } },1400);
+    return render();
+  }
+  const oc=outcome(s2,keys);
+  const good=st.ok==="any"?true:st.ok==="mate"?!!(oc&&oc.reason==="checkmate"):st.ok.includes(lsCoord(m));
+  if(good){
+    G.state=s2; G.last=m; G.keys=keys; ls.done=true; ls.tone="ok";
+    ls.msg="✓ "+(st.win||"Correct!");
+    if(ls.i===ls.L.steps.length-1){ lsMark(ls.L.id); drawLessons(); ls.msg+=" Lesson complete!"; }
+  } else {
+    ls.tone="bad";
+    ls.msg=oc&&oc.reason==="stalemate"?"That's stalemate, a draw! Try again.":oc&&oc.reason==="checkmate"?"That mates, but it isn't what this step asks for.":(st.wrong||"Not quite. Try again, or press Hint.");
+  }
+  render();
+}
+function lessonUI(){
+  const ls=G.lesson, L=ls.L, st=lessonStep(), n=L.steps.length, last=ls.i===n-1;
+  const canNext=ls.done||st.ok===null;
+  $("#lessonCard").innerHTML=`<div class="small muted">${esc(L.title)} · step ${ls.i+1} of ${n}</div>
+    <div class="lsprog"><i style="width:${Math.round((ls.i+(ls.done?1:0))/n*100)}%"></i></div>
+    <div id="lsText">${st.text}</div>
+    <div class="lsmsg ${ls.tone}">${ls.msg||""}</div>
+    <div class="row">
+      ${st.ok!==null&&!ls.done?`<button id="lsHint">Hint</button>`:""}
+      <button id="lsReset">Reset</button>
+      ${canNext?`<button id="lsNext" class="primary">${last?"Finish":"Next"}</button>`:""}
+      <button id="lsExit">All lessons</button>
+    </div>`;
+}
+function lessonExit(){ history.replaceState(null,"",location.pathname); if(me){ goLobby(); lobbyTab("learn"); } else { teardown(); G=null; show("auth"); } }
+$("#lessonCard").addEventListener("click",e=>{
+  const b=e.target.closest("button"); if(!b||!G||G.mode!=="lesson") return;
+  const ls=G.lesson, st=lessonStep();
+  if(b.id==="lsExit") return lessonExit();
+  if(b.id==="lsReset") return lessonStart(ls.i);
+  if(b.id==="lsNext"){ if(ls.i>=ls.L.steps.length-1){ if(st.ok===null) {lsMark(ls.L.id); drawLessons();} return lessonExit(); } return lessonStart(ls.i+1); }
+  if(b.id==="lsHint"){
+    const s=G.state, lg=legal(s); let hm=null;
+    if(st.ok==="mate") hm=lg.find(m=>{const o=outcome(apply(s,m),[]);return o&&o.reason==="checkmate"});
+    else if(Array.isArray(st.ok)) hm=lg.find(m=>m.from===lg.find(x=>lsCoord(x)===st.ok[0])?.from);
+    if(hm){ G.sel=hm.from; G.targets=lg.filter(m=>m.from===hm.from).map(m=>m.to); }
+    ls.msg="💡 "+(st.hint||"Look for the best move."); ls.tone=""; render();
+  }
+});
+document.addEventListener("click",e=>{
+  const b=e.target.closest("[data-lesson]"); if(b) openLesson(b.dataset.lesson);
+});
+$("#auLearn").onclick=()=>{ drawLessons(); $("#lessonModal").classList.remove("hidden"); };
+$("#lessonModalClose").onclick=()=>$("#lessonModal").classList.add("hidden");
+drawLessons();
 
 /* ---------- boot ---------- */
 (async function boot(){
