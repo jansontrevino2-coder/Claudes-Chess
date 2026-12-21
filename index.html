@@ -1734,7 +1734,7 @@ function stopPresence(){ if(presence&&sb){ sb.removeChannel(presence); } presenc
 /* ---------- lobby ---------- */
 function route(){
   const qs=new URLSearchParams(location.search), code=qs.get("game"), tc=qs.get("tournament");
-  if(code) openOnline(code.toUpperCase());
+  if(code) openOnline(code.toUpperCase(),qs.get("watch")==="1");
   else if(tc){ goLobby(); history.replaceState(null,"",location.pathname); openTournament(tc.toUpperCase()); }
   else goLobby();
 }
@@ -1891,14 +1891,14 @@ function rebuild(moves){
   G.state=s; G.hist=hist; G.keys=keys; G.last=last;
 }
 
-async function openOnline(id){
+async function openOnline(id,spectate){
   setMsg($("#lobbyMsg"),"","err");
   const back=msg=>{ setMsg($("#lobbyMsg"),msg,"err"); history.replaceState(null,"",location.pathname); goLobby(); };
   const {data,error}=await sb.from("games").select("*").eq("id",id).maybeSingle();
   if(error) return back("Error: "+error.message);
   if(!data) return back("No game found with code "+id+". Check the code with your host.");
   let row=data;
-  if(row.white!==me && row.black!==me){
+  if(row.white!==me && row.black!==me && !spectate){
     const seat = !row.white ? "white" : !row.black ? "black" : null;
     if(seat){
       const {data:upd}=await sb.from("games").update({[seat]:me,updated_at:new Date().toISOString()}).eq("id",id).is(seat,null).select();
@@ -1912,6 +1912,7 @@ async function openOnline(id){
   G=newG("online",id);
   G.row=row;
   G.flipped = row.black===me;
+  G.spectating = !!spectate && row.white!==me && row.black!==me;
   applyRow(row,true);
   show("game");
   subscribe(id);
@@ -2223,6 +2224,7 @@ function render(){
     const earned=G.role==="w"?G.row.white_coins:G.row.black_coins;
     metaTxt+=earned>0?" · +"+earned+" 🪙":" · no coins (game too short)";
   }
+  if(G.mode==="online"&&G.role==="s") metaTxt+=" · 👁 spectating";
   $("#meta").textContent=metaTxt;
 
   // invite box (host only, while waiting)
@@ -2234,7 +2236,7 @@ function render(){
   } else inv.classList.add("hidden");
 
   // add-friend button
-  const oppId=G.mode==="online"?(G.row.white===me?G.row.black:G.row.white):null;
+  const oppId=G.mode==="online"&&G.role!=="s"?(G.row.white===me?G.row.black:G.row.white):null;
   const known=oppId&&(S.friends.some(x=>x.p.id===oppId)||S.outgoing.some(x=>x.p.id===oppId));
   $("#addOppBtn").classList.toggle("hidden",!oppId||oppId===me||known||$("#addOppBtn").dataset.sent==="1");
 
@@ -2498,7 +2500,7 @@ function tMatchCard(m,r,seeds,games){
   else if(mine){
     const g=games.get(m.game_id), idle=g&&!g.result&&Date.now()-new Date(g.updated_at)>10*60*1000&&(g.ply%2===0?g.white:g.black)!==me;
     foot=`<span>${m.draws?"Replay #"+(m.draws+1):"Your match"}</span><span><button class="primary sm" data-act="play" data-gid="${esc(m.game_id)}">Play</button>${idle?` <button class="sm" data-act="claim" data-mid="${m.id}">Claim win</button>`:""}</span>`;
-  } else foot=`<span>In progress${m.draws?" · replay #"+(m.draws+1):""}</span>`;
+  } else foot=`<span>In progress${m.draws?" · replay #"+(m.draws+1):""}</span>${m.game_id?`<span><button class="sm" data-act="watch" data-gid="${esc(m.game_id)}">👁 Watch</button></span>`:""}`;
   return `<div class="bm ${mine&&m.status==="playing"?"mine":""}">${row(m?m.p1:null)}${row(m?m.p2:null)}<div class="bf">${foot}</div></div>`;
 }
 
@@ -2506,6 +2508,7 @@ $("#tBody").addEventListener("click",async e=>{
   const b=e.target.closest("button[data-act]"); if(!b||b.disabled) return;
   const act=b.dataset.act, code=tView;
   if(act==="play"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid); return; }
+  if(act==="watch"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid+"&watch=1"); openOnline(b.dataset.gid,true); return; }
   if(act==="copy"){ navigator.clipboard.writeText(code); b.textContent="Copied ✓"; return; }
   if(act==="cancel"&&!confirm("Cancel this tournament?")) return;
   const calls={join:["join_tournament",{p_code:code}],leave:["leave_tournament",{p_code:code}],start:["start_tournament",{p_code:code}],
