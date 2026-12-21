@@ -588,6 +588,14 @@ begin
   return jsonb_build_object('coins', c, 'skin', sk);
 end $$;
 
+-- drop older versions of these functions (any signature) so parameter names/return types can change
+do $$ declare r record; begin
+  for r in select p.oid::regprocedure as sig from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'public' and p.proname in ('daily_info','claim_daily','_new_code','create_tournament','join_tournament',
+             'leave_tournament','cancel_tournament','_t_advance','tournament_resolve','start_tournament','tournament_claim_timeout')
+  loop execute 'drop function ' || r.sig; end loop;
+end $$;
+
 -- ---------- daily rewards (7-day streak, resets if you miss a day; New York time) ----------
 alter table public.profiles add column if not exists last_daily date;
 alter table public.profiles add column if not exists daily_streak int not null default 0;
