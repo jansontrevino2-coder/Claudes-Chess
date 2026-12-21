@@ -55,6 +55,11 @@
   .tab.on{background:var(--accent);border-color:var(--accent2);color:#10170a;font-weight:600}
 
   /* lobby */
+  .ltabs{display:flex;gap:6px;margin-bottom:14px;border-bottom:1px solid var(--panel2,#3a3835);overflow-x:auto}
+  .ltabs button{background:none;border:0;border-bottom:3px solid transparent;border-radius:0;padding:10px 14px;color:inherit;opacity:.7;white-space:nowrap;position:relative}
+  .ltabs button.on{opacity:1;border-bottom-color:var(--accent);font-weight:600}
+  .ltabs .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#e8b923;margin-left:6px;vertical-align:middle}
+  .ltabs .dot.hidden{display:none}
   .lgrid{display:grid;grid-template-columns:1.1fr 1fr;gap:14px}
   @media(max-width:760px){.lgrid{grid-template-columns:1fr}}
   .opt{background:var(--panel2);border-radius:10px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:10px;align-items:flex-start}
@@ -931,28 +936,15 @@ grant execute on function public.claim_daily() to authenticated;</pre>
 
   <!-- Lobby -->
   <div id="lobby" class="hidden">
-    <div id="dailyBanner" class="card hidden">
-      <div class="shophead">
-        <div><b>Daily reward</b><div id="dailySub" class="small muted"></div></div>
-        <button id="dailyBtn" class="primary">Claim</button>
-      </div>
-      <div id="dailyDays" class="dailydays"></div>
-    </div>
-    <div id="advBanner" class="card advbanner hidden">
-      <div><b>🎄 Holiday advent calendar</b><div id="advBannerSub" class="small" style="opacity:.85"></div></div>
-      <button id="advOpen" class="primary">Open calendar</button>
-    </div>
-    <div class="lgrid">
-      <div>
-        <div class="card" style="margin-bottom:14px">
-          <b>Play the computer</b>
-          <div class="row" style="margin-top:10px">
-            <select id="botLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
-            <select id="botColor"><option value="w">I play White</option><option value="b">I play Black</option><option value="random">Random color</option></select>
-            <button id="botStart" class="primary">Start</button>
-          </div>
-          <p class="muted small" style="margin:8px 0 0">Practice games don't change your ELO or earn coins.</p>
-        </div>
+    <nav id="lobbyTabs" class="ltabs">
+      <button data-pane="play" class="on">Play</button>
+      <button data-pane="tour">Tournaments</button>
+      <button data-pane="social">Friends &amp; ranking</button>
+      <button data-pane="rewards">Rewards<span id="rwDot" class="dot hidden"></span></button>
+    </nav>
+    <section class="pane" id="pane-play">
+      <div class="lgrid">
+        <div>
         <div class="card" style="margin-bottom:14px">
           <b>Play online</b>
           <div class="opt">
@@ -986,12 +978,22 @@ grant execute on function public.claim_daily() to authenticated;</pre>
           </div>
           <p id="lobbyMsg" class="small err" style="margin-bottom:0"></p>
         </div>
-        <div class="card">
-          <b>🏆 Top players</b>
-          <div id="board10" style="margin-top:8px"></div>
+        </div>
+        <div>
+        <div class="card" style="margin-bottom:14px">
+          <b>Play the computer</b>
+          <div class="row" style="margin-top:10px">
+            <select id="botLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
+            <select id="botColor"><option value="w">I play White</option><option value="b">I play Black</option><option value="random">Random color</option></select>
+            <button id="botStart" class="primary">Start</button>
+          </div>
+          <p class="muted small" style="margin:8px 0 0">Practice games don't change your ELO or earn coins.</p>
+        </div>
         </div>
       </div>
-      <div>
+    </section>
+    <section class="pane hidden" id="pane-tour">
+      <div class="lgrid"><div>
         <div class="card" style="margin-bottom:14px">
           <b>🏆 Tournaments</b>
           <div class="opt">
@@ -1008,6 +1010,11 @@ grant execute on function public.claim_daily() to authenticated;</pre>
           <h4>My tournaments</h4>
           <div id="myTours"></div>
         </div>
+        </div></div>
+    </section>
+    <section class="pane hidden" id="pane-social">
+      <div class="lgrid">
+        <div>
         <div class="card">
           <b>Friends</b>
           <div class="row" style="margin-top:10px;flex-wrap:nowrap">
@@ -1017,8 +1024,29 @@ grant execute on function public.claim_daily() to authenticated;</pre>
           <div id="socialMsg" class="small" style="margin-top:6px"></div>
           <div id="social"></div>
         </div>
+        </div>
+        <div>
+        <div class="card">
+          <b>🏆 Top players</b>
+          <div id="board10" style="margin-top:8px"></div>
+        </div>
+        </div>
       </div>
+    </section>
+    <section class="pane hidden" id="pane-rewards">
+    <div id="dailyBanner" class="card hidden">
+      <div class="shophead">
+        <div><b>Daily reward</b><div id="dailySub" class="small muted"></div></div>
+        <button id="dailyBtn" class="primary">Claim</button>
+      </div>
+      <div id="dailyDays" class="dailydays"></div>
     </div>
+    <div id="advBanner" class="card advbanner hidden">
+      <div><b>🎄 Holiday advent calendar</b><div id="advBannerSub" class="small" style="opacity:.85"></div></div>
+      <button id="advOpen" class="primary">Open calendar</button>
+    </div>
+      <p id="rwEmpty" class="muted small hidden">No rewards available right now.</p>
+    </section>
   </div>
 
   <!-- Game -->
@@ -1711,7 +1739,7 @@ function route(){
   else goLobby();
 }
 function goLobby(){
-  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
+  teardown(); G=null; show("lobby"); { let t="play"; try{ t=localStorage.getItem("cu_tab")||"play"; }catch(e){} lobbyTab(t); } loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
 }
 function lobbyPoll(){
   if(!me||!lobbyVisible()) return;
@@ -2328,6 +2356,7 @@ function drawDaily(){
   $("#dailyBtn").disabled=dly.claimed;
   $("#dailyBtn").textContent=dly.claimed?"Claimed ✓":"Claim +"+DAILY[filled%7];
   $("#dailySub").textContent=dly.claimed?`Streak: ${s} day${s===1?"":"s"}. Come back tomorrow for +${DAILY[s%7]} coins.`:(s?`Streak: ${s} day${s===1?"":"s"} — claim today to keep it going!`:"Claim every day to build a streak.");
+  rewardsDot();
 }
 $("#dailyBtn").onclick=async()=>{
   $("#dailyBtn").disabled=true;
@@ -2337,6 +2366,17 @@ $("#dailyBtn").onclick=async()=>{
   await refreshMe(); drawDaily();
   $("#dailySub").textContent=`+${data.coins} coins! Streak: ${data.streak} day${data.streak===1?"":"s"}.`;
 };
+
+
+/* ---------- lobby tabs ---------- */
+function lobbyTab(n){
+  if(!["play","tour","social","rewards"].includes(n)) n="play";
+  document.querySelectorAll("#lobbyTabs button").forEach(b=>b.classList.toggle("on",b.dataset.pane===n));
+  document.querySelectorAll("#lobby .pane").forEach(x=>x.classList.toggle("hidden",x.id!=="pane-"+n));
+  try{ localStorage.setItem("cu_tab",n); }catch(e){}
+}
+document.querySelectorAll("#lobbyTabs button").forEach(b=>b.onclick=()=>lobbyTab(b.dataset.pane));
+function rewardsDot(){ $("#rwDot").classList.toggle("hidden",!(dly.ready&&!dly.claimed)); }
 
 /* ---------- tournaments ---------- */
 let tView=null, tTimer=null;
