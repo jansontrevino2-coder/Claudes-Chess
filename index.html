@@ -96,7 +96,11 @@
   .player .sub{font-size:12px;color:var(--muted)}
   .delta.up{color:var(--accent)} .delta.down{color:var(--danger)}
   .captured{font-size:18px;letter-spacing:-2px;color:var(--muted)}
-  #board{width:var(--bs);height:var(--bs);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;user-select:none;touch-action:manipulation}
+  #board{width:var(--bs);height:var(--bs);display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);border-radius:6px;overflow:hidden;user-select:none;touch-action:none}
+  .pc.dragging{opacity:.3}
+  .pc.ghost{position:fixed!important;left:0;top:0;z-index:2000;pointer-events:none;margin:0;display:flex;align-items:center;justify-content:center;transform-origin:center;filter:drop-shadow(0 6px 8px rgba(0,0,0,.45))}
+  .sq.over::before{content:"";position:absolute;inset:0;box-shadow:inset 0 0 0 4px rgba(255,255,255,.75);z-index:2}
+  #board .sq.grab{cursor:grab}
   .sq{position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer}
   .sq.l{background:var(--light)} .sq.d{background:var(--dark)}
   .sq.last::before{content:"";position:absolute;inset:0;background:rgba(255,220,60,.38)}
@@ -320,17 +324,27 @@ revoke insert, update, delete on public.profiles from anon, authenticated;
 grant update (username, avatar) on public.profiles to authenticated;
 
 -- auto-create a profile when someone signs up
+alter table public.profiles add column if not exists is_guest boolean not null default false;
+alter table public.profiles add column if not exists last_active timestamptz not null default now();
 create or replace function public.handle_new_user() returns trigger
 language plpgsql security definer set search_path = public as $$
-declare uname text := new.raw_user_meta_data-&gt;&gt;'username';
+declare
+  uname text := new.raw_user_meta_data->>'username';
+  guest boolean := false;
 begin
   if uname is null or uname !~ '^[A-Za-z0-9_]{3,16}$' then
     uname := 'user' || substr(md5(new.id::text), 1, 8);
   end if;
+  -- guest accounts are marked by the client and must use the reserved Guest_xxxxxx name
+  if coalesce(new.raw_user_meta_data->>'guest', '') = 'true' and uname ~ '^Guest_[a-z0-9]{6}$' then
+    guest := true;
+  elsif lower(uname) like 'guest\_%' then
+    uname := 'user' || substr(md5(new.id::text), 1, 8);   -- reserved for guests
+  end if;
   begin
-    insert into public.profiles(id, username) values (new.id, uname);
+    insert into public.profiles(id, username, is_guest) values (new.id, uname, guest);
   exception when unique_violation then
-    insert into public.profiles(id, username) values (new.id, 'user' || substr(md5(new.id::text), 1, 8));
+    insert into public.profiles(id, username, is_guest) values (new.id, 'user' || substr(md5(new.id::text), 1, 8), guest);
   end;
   return new;
 end $$;
@@ -348,7 +362,7 @@ create table if not exists public.friendships (
   status     text not null default 'pending' check (status in ('pending','accepted')),
   created_at timestamptz not null default now(),
   unique (requester, addressee),
-  check (requester &lt;&gt; addressee)
+  check (requester &lt;> addressee)
 );
 alter table public.friendships enable row level security;
 drop policy if exists fr_select on public.friendships;
@@ -439,7 +453,7 @@ begin
   end if;
   select elo into my_elo from public.profiles where id = me;
   select * into opp from public.queue
-    where user_id &lt;&gt; me and game_id is null
+    where user_id &lt;> me and game_id is null
     order by abs(elo - my_elo), created_at limit 1;
   if found then
     gid := upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6));
@@ -494,7 +508,7 @@ begin
   end if;
 
   -- coins: rated 30 / 15 / 10 (win / draw / loss), casual 10 / 5 / 3. Games under 4 moves pay nothing.
-  if g.ply &gt;= 4 and g.tmatch is null then
+  if g.ply >= 4 and g.tmatch is null then
     cw := case when sw = 1 then (case when g.rated then 30 else 10 end)
                when sw = 0.5 then (case when g.rated then 15 else 5 end)
                else (case when g.rated then 10 else 3 end) end;
@@ -591,8 +605,8 @@ declare
   c int; sk text := null;
 begin
   if uid is null then raise exception 'not signed in'; end if;
-  if d is null or d &lt; 1 or d &gt; 24 then raise exception 'no such door'; end if;
-  if today = 0 or d &gt; today then raise exception 'that door is not open yet'; end if;
+  if d is null or d &lt; 1 or d > 24 then raise exception 'no such door'; end if;
+  if today = 0 or d > today then raise exception 'that door is not open yet'; end if;
   c := case when d = 24 then 100 when d % 5 = 0 then 50 else 20 end;
   if d = 24 then sk := 'holiday'; end if;
   insert into public.advent_claims(user_id, year, day, coins, skin) values (uid, yr, d, c, sk)
@@ -612,6 +626,47 @@ do $$ declare r record; begin
   loop execute 'drop function ' || r.sig; end loop;
 end $$;
 
+-- ---------- guests: temporary, no friends, no tournaments ----------
+create or replace function public.guest_friend_block() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if exists (select 1 from public.profiles p where p.id in (new.requester, new.addressee) and p.is_guest) then
+    raise exception 'guests can''t send or receive friend requests';
+  end if;
+  return new;
+end $$;
+drop trigger if exists friendships_no_guests on public.friendships;
+create trigger friendships_no_guests before insert on public.friendships
+  for each row execute function public.guest_friend_block();
+delete from public.friendships f using public.profiles p where p.is_guest and p.id in (f.requester, f.addressee);
+
+create or replace function public.touch_me() returns void
+language sql security definer set search_path = public as $$
+  update public.profiles set last_active = now() where id = auth.uid();
+$$;
+
+-- deletes guest accounts (and their games) that have been inactive for 24 hours
+create or replace function public.cleanup_guests() returns int
+language plpgsql security definer set search_path = public as $$
+declare ids uuid[]; n int;
+begin
+  select coalesce(array_agg(id), '{}') into ids from public.profiles
+   where is_guest and last_active &lt; now() - interval '24 hours';
+  if coalesce(array_length(ids, 1), 0) = 0 then return 0; end if;
+  delete from public.games where white = any(ids::text[]) or black = any(ids::text[]) or host = any(ids::text[]);
+  delete from public.queue where user_id = any(ids);
+  delete from auth.users where id = any(ids);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+
+-- also run the cleanup every hour when the pg_cron extension is available (optional; the app calls it too)
+do $$ begin
+  create extension if not exists pg_cron;
+  perform cron.schedule('cleanup-guests', '0 * * * *', 'select public.cleanup_guests()');
+exception when others then null;
+end $$;
+
 -- ---------- daily rewards (7-day streak, resets if you miss a day; New York time) ----------
 alter table public.profiles add column if not exists last_daily date;
 alter table public.profiles add column if not exists daily_streak int not null default 0;
@@ -622,7 +677,7 @@ language sql stable security definer set search_path = public as $$
     'today',   (now() at time zone 'America/New_York')::date,
     'claimed', coalesce(p.last_daily = (now() at time zone 'America/New_York')::date, false),
     'streak',  case when p.last_daily is null then 0
-                    when p.last_daily &gt;= (now() at time zone 'America/New_York')::date - 1 then p.daily_streak
+                    when p.last_daily >= (now() at time zone 'America/New_York')::date - 1 then p.daily_streak
                     else 0 end)
   from public.profiles p where p.id = auth.uid();
 $$;
@@ -703,9 +758,10 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); code text; nm text := left(btrim(coalesce(p_name, '')), 30);
 begin
   if uid is null then raise exception 'not signed in'; end if;
+  if (select p.is_guest from public.profiles p where p.id = uid) then raise exception 'guests can''t join tournaments: create an account first'; end if;
   if p_size not in (4, 8, 16) then raise exception 'size must be 4, 8 or 16'; end if;
   if nm = '' then nm := 'Tournament'; end if;
-  if (select count(*) from public.tournaments x where x.host = uid and x.status in ('open', 'running')) &gt;= 3 then
+  if (select count(*) from public.tournaments x where x.host = uid and x.status in ('open', 'running')) >= 3 then
     raise exception 'you already host 3 active tournaments';
   end if;
   code := public._new_code();
@@ -719,12 +775,13 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); t public.tournaments; n int;
 begin
   if uid is null then raise exception 'not signed in'; end if;
+  if (select p.is_guest from public.profiles p where p.id = uid) then raise exception 'guests can''t join tournaments: create an account first'; end if;
   select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
   if not found then raise exception 'no tournament with that code'; end if;
   if exists (select 1 from public.tournament_players pp where pp.tid = t.id and pp.user_id = uid) then return; end if;
-  if t.status &lt;&gt; 'open' then raise exception 'that tournament has already started'; end if;
+  if t.status &lt;> 'open' then raise exception 'that tournament has already started'; end if;
   select count(*) into n from public.tournament_players pp where pp.tid = t.id;
-  if n &gt;= t.size then raise exception 'that tournament is full'; end if;
+  if n >= t.size then raise exception 'that tournament is full'; end if;
   insert into public.tournament_players(tid, user_id) values (t.id, uid);
 end $$;
 
@@ -734,7 +791,7 @@ declare uid uuid := auth.uid(); t public.tournaments;
 begin
   select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
   if not found then raise exception 'no tournament with that code'; end if;
-  if t.status &lt;&gt; 'open' then raise exception 'you can only leave before it starts'; end if;
+  if t.status &lt;> 'open' then raise exception 'you can only leave before it starts'; end if;
   if t.host = uid then raise exception 'the host cannot leave: cancel the tournament instead'; end if;
   delete from public.tournament_players pp where pp.tid = t.id and pp.user_id = uid;
 end $$;
@@ -745,8 +802,8 @@ declare uid uuid := auth.uid(); t public.tournaments;
 begin
   select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
   if not found then raise exception 'no tournament with that code'; end if;
-  if t.host &lt;&gt; uid then raise exception 'only the host can cancel'; end if;
-  if t.status &lt;&gt; 'open' then raise exception 'only a tournament that has not started can be cancelled'; end if;
+  if t.host &lt;> uid then raise exception 'only the host can cancel'; end if;
+  if t.status &lt;> 'open' then raise exception 'only a tournament that has not started can be cancelled'; end if;
   update public.tournaments set status = 'cancelled' where id = t.id;
 end $$;
 
@@ -768,7 +825,7 @@ begin
     return;
   end if;
   select * into sib from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = (p_slot # 1);
-  if not found or sib.status &lt;&gt; 'done' then return; end if;
+  if not found or sib.status &lt;> 'done' then return; end if;
   select * into m1 from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = ns * 2;
   select * into m2 from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = ns * 2 + 1;
   insert into public.tournament_matches(tid, round, slot, p1, p2, status)
@@ -788,12 +845,12 @@ language plpgsql security definer set search_path = public as $$
 declare m public.tournament_matches; g public.games; w uuid; gid text; wh uuid; bl uuid; s1 int; s2 int;
 begin
   select * into m from public.tournament_matches mm where mm.id = p_mid for update;
-  if not found or m.status &lt;&gt; 'playing' then return; end if;
+  if not found or m.status &lt;> 'playing' then return; end if;
   select * into g from public.games gg where gg.id = m.game_id;
   if not found or g.result is null then return; end if;
   if g.result = '1-0' then w := g.white::uuid;
   elsif g.result = '0-1' then w := g.black::uuid;
-  elsif m.draws &gt;= 2 then
+  elsif m.draws >= 2 then
     select pp.seed into s1 from public.tournament_players pp where pp.tid = m.tid and pp.user_id = m.p1;
     select pp.seed into s2 from public.tournament_players pp where pp.tid = m.tid and pp.user_id = m.p2;
     w := case when s1 &lt;= s2 then m.p1 else m.p2 end;
@@ -818,8 +875,8 @@ declare
 begin
   select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
   if not found then raise exception 'no tournament with that code'; end if;
-  if t.host &lt;&gt; uid then raise exception 'only the host can start it'; end if;
-  if t.status &lt;&gt; 'open' then raise exception 'already started'; end if;
+  if t.host &lt;> uid then raise exception 'only the host can start it'; end if;
+  if t.status &lt;> 'open' then raise exception 'already started'; end if;
   select count(*) into n from public.tournament_players pp where pp.tid = t.id;
   if n &lt; 3 then raise exception 'you need at least 3 players to start'; end if;
   -- seed by ELO, ties broken randomly
@@ -865,11 +922,11 @@ language plpgsql security definer set search_path = public as $$
 declare uid uuid := auth.uid(); m public.tournament_matches; g public.games; mover text;
 begin
   select * into m from public.tournament_matches mm where mm.id = p_mid for update;
-  if not found or m.status &lt;&gt; 'playing' then raise exception 'that match is not in progress'; end if;
+  if not found or m.status &lt;> 'playing' then raise exception 'that match is not in progress'; end if;
   if uid is null or uid not in (m.p1, m.p2) then raise exception 'you are not in that match'; end if;
   select * into g from public.games gg where gg.id = m.game_id for update;
   if g.result is not null then return; end if;
-  if g.updated_at &gt; now() - interval '10 minutes' then
+  if g.updated_at > now() - interval '10 minutes' then
     raise exception 'your opponent still has time (10 minutes without a move are needed)';
   end if;
   mover := case when g.ply % 2 = 0 then g.white else g.black end;
@@ -904,7 +961,9 @@ grant execute on function public.tournament_claim_timeout(bigint)  to authentica
 revoke all on function public.daily_info()  from public, anon;
 revoke all on function public.claim_daily() from public, anon;
 grant execute on function public.daily_info()  to authenticated;
-grant execute on function public.claim_daily() to authenticated;</pre>
+grant execute on function public.claim_daily() to authenticated;
+revoke all on function public.touch_me(), public.cleanup_guests() from public, anon;
+grant execute on function public.touch_me(), public.cleanup_guests() to authenticated;</pre>
     <div class="row">
       <button id="copySql">Copy SQL</button>
     </div>
@@ -940,7 +999,7 @@ grant execute on function public.claim_daily() to authenticated;</pre>
     </div>
     <div class="row" style="margin-top:8px">
       <button id="auGuest">Continue as guest</button>
-      <span class="small muted">Play online instantly, no sign-up. Stays on this device.</span>
+      <span class="small muted">Play online instantly. Guest accounts are temporary (deleted after 24 h without playing), unranked, and can't add friends or join tournaments.</span>
     </div>
     <p id="auMsg" class="small err" style="margin-bottom:0"></p>
     <p class="small muted" style="margin:8px 0 0">No email needed. There's also no password reset, so remember your password.</p>
@@ -948,6 +1007,10 @@ grant execute on function public.claim_daily() to authenticated;</pre>
 
   <!-- Lobby -->
   <div id="lobby" class="hidden">
+    <div id="guestBanner" class="card hidden" style="border:1px solid #e8b923">
+      <div class="shophead"><div><b>You're playing as a guest</b><div class="small muted">Guest accounts are deleted after 24 hours without playing. Guests aren't ranked, can't add friends and can't join tournaments.</div></div>
+      <button id="guestUpgrade" class="primary">Create account</button></div>
+    </div>
     <nav id="lobbyTabs" class="ltabs">
       <button data-pane="play" class="on">Play</button>
       <button data-pane="tour">Tournaments</button>
@@ -1548,7 +1611,7 @@ function connect(cfg){
 const SCHEMA_ERR=/relation|schema cache|does not exist|column|42P01|42703|PGRST20/i;
 async function schemaOk(){
   const r=await Promise.all([
-    sb.from("profiles").select("id,username_lc,elo,avatar,coins,skin,owned_skins,last_daily,daily_streak").limit(1),
+    sb.from("profiles").select("id,username_lc,elo,avatar,coins,skin,owned_skins,last_daily,daily_streak,is_guest,last_active").limit(1),
     sb.from("friendships").select("id").limit(1),
     sb.from("queue").select("user_id").limit(1),
     sb.from("games").select("id,rated,invited,elo_applied,white_delta,coins_applied,white_coins,tournament_id,tmatch").limit(1),
@@ -1612,7 +1675,7 @@ async function onSession(session){
     setMsg($("#auMsg"),"Your profile wasn't created — make sure the setup SQL was run.","err");
     return;
   }
-  startPresence();
+  startPresence(); guestKeepAlive();
   clearInterval(lobbyTimer); lobbyTimer=setInterval(lobbyPoll,4000);
   route();
 }
@@ -1633,6 +1696,7 @@ $("#auGo").onclick=async()=>{
   const msg=$("#auMsg"), username=$("#auUser").value.trim(), password=$("#auPass").value;
   if(!username||!password){ setMsg(msg,"Enter your username and password.","err"); return; }
   if(!/^[A-Za-z0-9_]{3,16}$/.test(username)){ setMsg(msg,"Username must be 3–16 letters, numbers or underscores.","err"); return; }
+  if(signUpMode&&/^guest_/i.test(username)){ setMsg(msg,"Usernames starting with “Guest_” are reserved for guest accounts.","err"); return; }
   const email=username.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN;
   $("#auGo").disabled=true; setMsg(msg,"Working…","muted");
   try{
@@ -1661,7 +1725,7 @@ $("#signOutBtn").onclick=async()=>{ await sb.auth.signOut(); };
    A guest is a real (hidden-credential) account with a random Guest_xxxxxx name. The login is kept in
    this browser so "Continue as guest" resumes the same guest; clearing site data loses it. */
 const GUEST_KEY="cu_guest";
-function isGuest(){ return !!(myProf&&/^Guest_[a-z0-9]{6}$/.test(myProf.username)); }
+function isGuest(){ return !!(myProf&&myProf.is_guest); }
 function rnd(n){ const a=new Uint8Array(n); crypto.getRandomValues(a); return [...a].map(x=>"abcdefghijklmnopqrstuvwxyz0123456789"[x%36]).join(""); }
 $("#auGuest").onclick=async()=>{
   const msg=$("#auMsg"); $("#auGuest").disabled=true; setMsg(msg,"Starting guest session…","muted");
@@ -1673,7 +1737,7 @@ $("#auGuest").onclick=async()=>{
     }
     for(let i=0;i<3;i++){
       const u="Guest_"+rnd(6), p=rnd(24);
-      const {data,error}=await sb.auth.signUp({email:u.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN,password:p,options:{data:{username:u}}});
+      const {data,error}=await sb.auth.signUp({email:u.toLowerCase()+"@"+AUTH_EMAIL_DOMAIN,password:p,options:{data:{username:u,guest:true}}});
       if(error){
         if(/already registered|already exists/i.test(error.message||"")) continue;
         setMsg(msg,error.message,"err"); return;
@@ -1762,7 +1826,7 @@ function route(){
   else goLobby();
 }
 function goLobby(){
-  teardown(); G=null; show("lobby"); { let t="play"; try{ t=localStorage.getItem("cu_tab")||"play"; }catch(e){} lobbyTab(t); } loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
+  teardown(); G=null; show("lobby"); applyGuestUI(); { let t="play"; try{ t=localStorage.getItem("cu_tab")||"play"; }catch(e){} lobbyTab(t); } loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
 }
 function lobbyPoll(){
   if(!me||!lobbyVisible()) return;
@@ -1771,7 +1835,7 @@ function lobbyPoll(){
 }
 
 async function loadBoard(){
-  const {data}=await sb.from("profiles").select("id,username,avatar,elo,wins,losses,draws").order("elo",{ascending:false}).order("wins",{ascending:false}).limit(10);
+  const {data}=await sb.from("profiles").select("id,username,avatar,elo,wins,losses,draws").eq("is_guest",false).order("elo",{ascending:false}).order("wins",{ascending:false}).limit(10);
   (data||[]).forEach(p=>profCache.set(p.id,{...profCache.get(p.id),...p}));
   $("#board10").innerHTML=(data||[]).map((p,i)=>`<div class="lrow ${p.id===me?"mine":""}"><span class="rank">${i+1}</span>${avatarHTML(p.avatar,p.username,28)}<span class="nm">${esc(p.username)}</span><span class="elo">${p.elo}</span></div>`).join("")||`<div class="muted small">No players yet.</div>`;
 }
@@ -1833,8 +1897,10 @@ async function addFriendById(id,uname){
 }
 async function addFriend(){
   const name=$("#friendName").value.trim(); if(!name) return;
-  const {data:p}=await sb.from("profiles").select("id,username").eq("username_lc",name.toLowerCase()).maybeSingle();
+  const {data:p}=await sb.from("profiles").select("id,username,is_guest").eq("username_lc",name.toLowerCase()).maybeSingle();
   if(!p){ socialMsg("No player named “"+name+"”.","err"); return; }
+  if(isGuest()){ socialMsg("Guests can't add friends. Create an account first.","err"); return; }
+  if(p.is_guest){ socialMsg("Guests can't be added as friends.","err"); return; }
   if(await addFriendById(p.id,p.username)) $("#friendName").value="";
 }
 $("#friendAdd").onclick=addFriend;
@@ -2268,7 +2334,8 @@ function render(){
 
   // add-friend button
   const oppId=G.mode==="online"&&G.role!=="s"?(G.row.white===me?G.row.black:G.row.white):null;
-  const known=oppId&&(S.friends.some(x=>x.p.id===oppId)||S.outgoing.some(x=>x.p.id===oppId));
+  const oppP=oppId&&profCache.get(oppId);
+  const known=(isGuest()||(oppP&&oppP.is_guest))||oppId&&(S.friends.some(x=>x.p.id===oppId)||S.outgoing.some(x=>x.p.id===oppId));
   $("#addOppBtn").classList.toggle("hidden",!oppId||oppId===me||known||$("#addOppBtn").dataset.sent==="1");
 
   // moves
@@ -2436,13 +2503,14 @@ $("#myTours").addEventListener("click",e=>{
   else if(b.dataset.act==="play"){ history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid); }
 });
 $("#tCreate").onclick=async()=>{
-  const m=$("#tLobbyMsg"); setMsg(m,"Creating…","muted");
+  const m=$("#tLobbyMsg"); if(isGuest()){ setMsg(m,"Guests can't take part in tournaments. Create an account first.","err"); return; } setMsg(m,"Creating…","muted");
   const {data,error}=await sb.rpc("create_tournament",{p_name:$("#tName").value,p_size:+$("#tSize").value});
   if(error){ setMsg(m,error.message,"err"); return; }
   setMsg(m,"",""); $("#tName").value=""; loadMyTournaments(); openTournament(data);
 };
 async function joinTournamentCode(){
   const m=$("#tLobbyMsg"), code=$("#tJoinCode").value.replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+  if(isGuest()){ setMsg(m,"Guests can't take part in tournaments. Create an account first.","err"); return; }
   if(!code){ setMsg(m,"Enter the tournament code.","err"); return; }
   setMsg(m,"Joining…","muted");
   const {error}=await sb.rpc("join_tournament",{p_code:code});
@@ -2690,6 +2758,66 @@ document.addEventListener("click",e=>{
 $("#auLearn").onclick=()=>{ drawLessons(); $("#lessonModal").classList.remove("hidden"); };
 $("#lessonModalClose").onclick=()=>$("#lessonModal").classList.add("hidden");
 drawLessons();
+
+
+/* ---------- drag and drop (click-to-move still works) ---------- */
+(function(){
+  const board=$("#board"); let d=null;
+  const sqOf=el=>{ const q=el&&el.closest&&el.closest("#board .sq"); if(!q) return -1; const i=[...board.children].indexOf(q); return G&&G.flipped?63-i:i; };
+  const elOf=sq=>board.children[G.flipped?63-sq:sq];
+  function clearOver(){ board.querySelectorAll(".sq.over").forEach(x=>x.classList.remove("over")); }
+  function place(x,y){ d.ghost.style.transform=`translate(${x-d.w/2}px,${y-d.h/2}px) scale(1.15)`; }
+  function end(){
+    document.removeEventListener("pointermove",move); document.removeEventListener("pointerup",up); document.removeEventListener("pointercancel",cancel);
+    if(d&&d.ghost) d.ghost.remove(); clearOver(); d=null;
+  }
+  function move(e){
+    if(!d) return;
+    if(!d.on){
+      if(Math.hypot(e.clientX-d.x0,e.clientY-d.y0)<6) return;
+      d.on=true;
+      const src=elOf(d.from), pc=src&&src.querySelector(".pc");
+      if(!pc){ end(); return; }
+      const r=pc.getBoundingClientRect(); d.w=r.width; d.h=r.height;
+      const g=pc.cloneNode(true); g.classList.add("ghost"); g.style.width=r.width+"px"; g.style.height=r.height+"px";
+      document.body.appendChild(g); d.ghost=g; pc.classList.add("dragging");
+    }
+    e.preventDefault(); place(e.clientX,e.clientY);
+    clearOver(); const t=sqOf(document.elementFromPoint(e.clientX,e.clientY));
+    if(t>=0&&t!==d.from&&G.targets.includes(t)) elOf(t).classList.add("over");
+  }
+  function up(e){
+    if(!d) return;
+    const dragged=d.on, from=d.from;
+    const t=dragged?sqOf(document.elementFromPoint(e.clientX,e.clientY)):-1;
+    end();
+    if(!dragged||!G) return;
+    if(t>=0&&t!==from&&G.sel===from&&G.targets.includes(t)) onSquare(t); else render();
+  }
+  function cancel(){ end(); if(G) render(); }
+  board.addEventListener("pointerdown",e=>{
+    if(e.button>0||!G||d) return;
+    const sq=sqOf(e.target); if(sq<0||!canMove()) return;
+    const p=G.state.board[sq];
+    if(!p||p[0]!==G.state.turn||!(G.mode==="local"||p[0]===G.role)) return;
+    if(G.sel!==sq) onSquare(sq);            // select it (shows legal targets)
+    if(G.sel!==sq) return;
+    d={from:sq,x0:e.clientX,y0:e.clientY,on:false,ghost:null,w:0,h:0};
+    document.addEventListener("pointermove",move,{passive:false}); document.addEventListener("pointerup",up); document.addEventListener("pointercancel",cancel);
+  });
+})();
+
+
+/* ---------- guest restrictions in the UI ---------- */
+function applyGuestUI(){
+  const g=isGuest();
+  $("#guestBanner").classList.toggle("hidden",!g);
+  ["#tName","#tSize","#tCreate","#tJoinCode","#tJoin","#friendName","#friendAdd"].forEach(x=>{ $(x).disabled=g; });
+  if(g){ setMsg($("#tLobbyMsg"),"Guests can't take part in tournaments. Create an account to join.","muted"); setMsg($("#socialMsg"),"Guests can't add friends. Create an account to make friends.","muted"); }
+}
+$("#guestUpgrade").onclick=async()=>{ await sb.auth.signOut(); setAuthMode(true); };
+async function guestKeepAlive(){ if(me){ try{ await sb.rpc("touch_me"); await sb.rpc("cleanup_guests"); }catch(e){} } }
+setInterval(guestKeepAlive,15*60*1000);
 
 /* ---------- boot ---------- */
 (async function boot(){
