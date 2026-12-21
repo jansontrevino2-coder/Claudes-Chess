@@ -219,7 +219,30 @@
   [data-skin="midnight"]{--light:#8d95c4;--dark:#4a5290}
   .pc[data-skin="midnight"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
   .pc[data-skin="midnight"].w{background:linear-gradient(170deg,#f0f4ff 0%,#9db4ff 50%,#5a78e6 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
-  .pc[data-skin="midnight"].b{background:linear-gradient(170deg,#5a4aa0 0%,#241a5a 55%,#0d0830 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}</style>
+  .pc[data-skin="midnight"].b{background:linear-gradient(170deg,#5a4aa0 0%,#241a5a 55%,#0d0830 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  /* ---------- daily rewards + tournaments ---------- */
+  .dailydays{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:10px}
+  .dd{border:2px solid #3d3b36;border-radius:8px;padding:6px 2px;text-align:center;font-size:11px;background:var(--panel2);color:var(--muted)}
+  .dd b{display:block;font-size:15px;color:var(--text)}
+  .dd.got{background:#1f3a2a;border-color:#3f7a54} .dd.got b{color:#cfe9d6}
+  .dd.now{border-color:var(--gold);box-shadow:0 0 10px rgba(240,192,64,.4)}
+  .dd.big b{color:var(--gold)}
+  .box.tour{width:min(96vw,1000px);text-align:left}
+  .bracket{display:flex;gap:18px;overflow-x:auto;padding:10px 2px 6px;margin-top:8px}
+  .rcol{display:flex;flex-direction:column;min-width:200px;flex:1}
+  .rcol h4{margin:0 0 8px;text-align:center}
+  .rms{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:12px}
+  .bm{background:var(--panel2);border:1px solid #3d3b36;border-radius:10px;overflow:hidden}
+  .bm.mine{border-color:var(--gold);box-shadow:0 0 10px rgba(240,192,64,.25)}
+  .bp{display:flex;align-items:center;gap:8px;padding:6px 8px;font-size:14px}
+  .bp+.bp{border-top:1px solid #3d3b36}
+  .bp .sd{width:16px;text-align:right;color:var(--muted);font-size:12px}
+  .bp .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .bp.win{background:rgba(127,166,80,.22);font-weight:700} .bp.lose{opacity:.45} .bp.tbd{color:var(--muted);font-style:italic}
+  .bf{padding:5px 8px;font-size:12px;color:var(--muted);border-top:1px solid #3d3b36;display:flex;gap:6px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+  .champ{background:linear-gradient(120deg,#6b4e0a,#b8860b);border-radius:10px;padding:10px 14px;margin-top:10px;font-weight:700}
+  .roster .frow{padding:5px 0}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -354,6 +377,8 @@ alter table public.games add column if not exists elo_applied boolean not null d
 alter table public.games add column if not exists coins_applied boolean not null default false;
 alter table public.games add column if not exists white_coins int;
 alter table public.games add column if not exists black_coins int;
+alter table public.games add column if not exists tournament_id text;
+alter table public.games add column if not exists tmatch bigint;
 alter table public.games add column if not exists white_delta int;
 alter table public.games add column if not exists black_delta int;
 
@@ -453,7 +478,7 @@ begin
   end if;
 
   -- coins: rated 30 / 15 / 10 (win / draw / loss), casual 10 / 5 / 3. Games under 4 moves pay nothing.
-  if g.ply &gt;= 4 then
+  if g.ply &gt;= 4 and g.tmatch is null then
     cw := case when sw = 1 then (case when g.rated then 30 else 10 end)
                when sw = 0.5 then (case when g.rated then 15 else 5 end)
                else (case when g.rated then 10 else 3 end) end;
@@ -464,6 +489,7 @@ begin
     update public.profiles set coins = coins + cb where id = bp.id;
   end if;
   update public.games set coins_applied = true, white_coins = cw, black_coins = cb where id = gid;
+  if g.tmatch is not null then perform public.tournament_resolve(g.tmatch); end if;
 end $$;
 
 -- ---------- shop ----------
@@ -562,13 +588,299 @@ begin
   return jsonb_build_object('coins', c, 'skin', sk);
 end $$;
 
+-- ---------- daily rewards (7-day streak, resets if you miss a day; New York time) ----------
+alter table public.profiles add column if not exists last_daily date;
+alter table public.profiles add column if not exists daily_streak int not null default 0;
+
+create or replace function public.daily_info() returns jsonb
+language sql stable security definer set search_path = public as $$
+  select jsonb_build_object(
+    'today',   (now() at time zone 'America/New_York')::date,
+    'claimed', coalesce(p.last_daily = (now() at time zone 'America/New_York')::date, false),
+    'streak',  case when p.last_daily is null then 0
+                    when p.last_daily &gt;= (now() at time zone 'America/New_York')::date - 1 then p.daily_streak
+                    else 0 end)
+  from public.profiles p where p.id = auth.uid();
+$$;
+
+-- day 1..7 of the streak pays 10, 15, 20, 25, 30, 40, 75 coins, then the cycle repeats
+create or replace function public.claim_daily() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid(); p public.profiles;
+  today date := (now() at time zone 'America/New_York')::date; ns int; c int;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  select * into p from public.profiles x where x.id = uid for update;
+  if p.last_daily = today then raise exception 'you already claimed today'; end if;
+  ns := case when p.last_daily = today - 1 then p.daily_streak + 1 else 1 end;
+  c := (array[10, 15, 20, 25, 30, 40, 75])[((ns - 1) % 7) + 1];
+  update public.profiles set coins = coins + c, last_daily = today, daily_streak = ns where id = uid;
+  return jsonb_build_object('coins', c, 'streak', ns);
+end $$;
+
+-- ---------- tournaments (single-elimination brackets) ----------
+create table if not exists public.tournaments (
+  id         text primary key,
+  host       uuid not null references auth.users(id) on delete cascade,
+  name       text not null,
+  size       int  not null check (size in (4, 8, 16)),
+  status     text not null default 'open' check (status in ('open', 'running', 'finished', 'cancelled')),
+  rounds     int,
+  winner     uuid references auth.users(id) on delete set null,
+  runner_up  uuid references auth.users(id) on delete set null,
+  created_at timestamptz not null default now()
+);
+create table if not exists public.tournament_players (
+  tid       text not null references public.tournaments(id) on delete cascade,
+  user_id   uuid not null references auth.users(id) on delete cascade,
+  seed      int,
+  joined_at timestamptz not null default now(),
+  primary key (tid, user_id)
+);
+create table if not exists public.tournament_matches (
+  id      bigint generated always as identity primary key,
+  tid     text not null references public.tournaments(id) on delete cascade,
+  round   int  not null,
+  slot    int  not null,
+  p1      uuid,
+  p2      uuid,
+  game_id text,
+  draws   int  not null default 0,
+  winner  uuid,
+  status  text not null default 'pending' check (status in ('pending', 'playing', 'done')),
+  unique (tid, round, slot)
+);
+alter table public.tournaments        enable row level security;
+alter table public.tournament_players enable row level security;
+alter table public.tournament_matches enable row level security;
+drop policy if exists t_sel  on public.tournaments;
+drop policy if exists tp_sel on public.tournament_players;
+drop policy if exists tm_sel on public.tournament_matches;
+create policy t_sel  on public.tournaments        for select to authenticated using (true);
+create policy tp_sel on public.tournament_players for select to authenticated using (true);
+create policy tm_sel on public.tournament_matches for select to authenticated using (true);
+revoke insert, update, delete on public.tournaments, public.tournament_players, public.tournament_matches from anon, authenticated;
+
+create or replace function public._new_code() returns text
+language plpgsql as $$
+declare c text;
+begin
+  loop
+    c := upper(substr(md5(random()::text || clock_timestamp()::text), 1, 6));
+    exit when not exists (select 1 from public.games g where g.id = c)
+          and not exists (select 1 from public.tournaments t where t.id = c);
+  end loop;
+  return c;
+end $$;
+
+create or replace function public.create_tournament(p_name text, p_size int) returns text
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); code text; nm text := left(btrim(coalesce(p_name, '')), 30);
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  if p_size not in (4, 8, 16) then raise exception 'size must be 4, 8 or 16'; end if;
+  if nm = '' then nm := 'Tournament'; end if;
+  if (select count(*) from public.tournaments x where x.host = uid and x.status in ('open', 'running')) &gt;= 3 then
+    raise exception 'you already host 3 active tournaments';
+  end if;
+  code := public._new_code();
+  insert into public.tournaments(id, host, name, size) values (code, uid, nm, p_size);
+  insert into public.tournament_players(tid, user_id) values (code, uid);
+  return code;
+end $$;
+
+create or replace function public.join_tournament(p_code text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); t public.tournaments; n int;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
+  if not found then raise exception 'no tournament with that code'; end if;
+  if exists (select 1 from public.tournament_players pp where pp.tid = t.id and pp.user_id = uid) then return; end if;
+  if t.status &lt;&gt; 'open' then raise exception 'that tournament has already started'; end if;
+  select count(*) into n from public.tournament_players pp where pp.tid = t.id;
+  if n &gt;= t.size then raise exception 'that tournament is full'; end if;
+  insert into public.tournament_players(tid, user_id) values (t.id, uid);
+end $$;
+
+create or replace function public.leave_tournament(p_code text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); t public.tournaments;
+begin
+  select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
+  if not found then raise exception 'no tournament with that code'; end if;
+  if t.status &lt;&gt; 'open' then raise exception 'you can only leave before it starts'; end if;
+  if t.host = uid then raise exception 'the host cannot leave: cancel the tournament instead'; end if;
+  delete from public.tournament_players pp where pp.tid = t.id and pp.user_id = uid;
+end $$;
+
+create or replace function public.cancel_tournament(p_code text) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); t public.tournaments;
+begin
+  select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
+  if not found then raise exception 'no tournament with that code'; end if;
+  if t.host &lt;&gt; uid then raise exception 'only the host can cancel'; end if;
+  if t.status &lt;&gt; 'open' then raise exception 'only a tournament that has not started can be cancelled'; end if;
+  update public.tournaments set status = 'cancelled' where id = t.id;
+end $$;
+
+-- a finished match moves its winner into the next round (and finishes the tournament after the final)
+create or replace function public._t_advance(p_tid text, p_round int, p_slot int) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  t public.tournaments; cur public.tournament_matches; sib public.tournament_matches;
+  m1 public.tournament_matches; m2 public.tournament_matches;
+  nid bigint; gid text; ns int := p_slot / 2; loser uuid;
+begin
+  select * into t   from public.tournaments x where x.id = p_tid;
+  select * into cur from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = p_slot;
+  if p_round = t.rounds then
+    loser := case when cur.p1 = cur.winner then cur.p2 else cur.p1 end;
+    update public.tournaments set status = 'finished', winner = cur.winner, runner_up = loser where id = p_tid;
+    update public.profiles set coins = coins + t.size * 10 where id = cur.winner;   -- champion prize
+    update public.profiles set coins = coins + t.size * 3  where id = loser;        -- runner-up prize
+    return;
+  end if;
+  select * into sib from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = (p_slot # 1);
+  if not found or sib.status &lt;&gt; 'done' then return; end if;
+  select * into m1 from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = ns * 2;
+  select * into m2 from public.tournament_matches mm where mm.tid = p_tid and mm.round = p_round and mm.slot = ns * 2 + 1;
+  insert into public.tournament_matches(tid, round, slot, p1, p2, status)
+    values (p_tid, p_round + 1, ns, m1.winner, m2.winner, 'playing')
+    on conflict (tid, round, slot) do nothing returning id into nid;
+  if nid is null then return; end if;
+  gid := public._new_code();
+  insert into public.games(id, host, white, black, rated, tournament_id, tmatch)
+    values (gid, m1.winner::text, m1.winner::text, m2.winner::text, false, p_tid, nid);
+  update public.tournament_matches set game_id = gid where id = nid;
+end $$;
+
+-- called when a tournament game ends: pick the winner, or replay a drawn match with colours swapped
+-- (after 3 draws the higher seed advances)
+create or replace function public.tournament_resolve(p_mid bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare m public.tournament_matches; g public.games; w uuid; gid text; wh uuid; bl uuid; s1 int; s2 int;
+begin
+  select * into m from public.tournament_matches mm where mm.id = p_mid for update;
+  if not found or m.status &lt;&gt; 'playing' then return; end if;
+  select * into g from public.games gg where gg.id = m.game_id;
+  if not found or g.result is null then return; end if;
+  if g.result = '1-0' then w := g.white::uuid;
+  elsif g.result = '0-1' then w := g.black::uuid;
+  elsif m.draws &gt;= 2 then
+    select pp.seed into s1 from public.tournament_players pp where pp.tid = m.tid and pp.user_id = m.p1;
+    select pp.seed into s2 from public.tournament_players pp where pp.tid = m.tid and pp.user_id = m.p2;
+    w := case when s1 &lt;= s2 then m.p1 else m.p2 end;
+  else
+    wh := case when m.draws % 2 = 0 then m.p2 else m.p1 end;
+    bl := case when wh = m.p1 then m.p2 else m.p1 end;
+    gid := public._new_code();
+    insert into public.games(id, host, white, black, rated, tournament_id, tmatch)
+      values (gid, wh::text, wh::text, bl::text, false, m.tid, m.id);
+    update public.tournament_matches set draws = draws + 1, game_id = gid where id = p_mid;
+    return;
+  end if;
+  update public.tournament_matches set winner = w, status = 'done' where id = p_mid;
+  perform public._t_advance(m.tid, m.round, m.slot);
+end $$;
+
+create or replace function public.start_tournament(p_code text) returns void
+language plpgsql security definer set search_path = public as $$
+declare
+  uid uuid := auth.uid(); t public.tournaments; n int; b int := 2; r int := 1;
+  ord int[] := array[1]; k int; s1 int; s2 int; u1 uuid; u2 uuid; mid bigint; gid text;
+begin
+  select * into t from public.tournaments x where x.id = upper(btrim(p_code)) for update;
+  if not found then raise exception 'no tournament with that code'; end if;
+  if t.host &lt;&gt; uid then raise exception 'only the host can start it'; end if;
+  if t.status &lt;&gt; 'open' then raise exception 'already started'; end if;
+  select count(*) into n from public.tournament_players pp where pp.tid = t.id;
+  if n &lt; 3 then raise exception 'you need at least 3 players to start'; end if;
+  -- seed by ELO, ties broken randomly
+  update public.tournament_players tp set seed = x.rn
+    from (select pp.user_id, row_number() over (order by pr.elo desc, random()) as rn
+          from public.tournament_players pp join public.profiles pr on pr.id = pp.user_id
+          where pp.tid = t.id) x
+    where tp.tid = t.id and tp.user_id = x.user_id;
+  while b &lt; n loop b := b * 2; r := r + 1; end loop;
+  -- standard bracket order (1 v 16, 8 v 9, ...) so the top seeds meet as late as possible
+  while array_length(ord, 1) &lt; b loop
+    ord := (select array_agg(v order by i, j) from (
+              select o.i as i, o.e as v, 1 as j from unnest(ord) with ordinality as o(e, i)
+              union all
+              select o.i, 2 * array_length(ord, 1) + 1 - o.e, 2 from unnest(ord) with ordinality as o(e, i)) q);
+  end loop;
+  update public.tournaments set status = 'running', rounds = r where id = t.id;
+  for k in 0 .. b / 2 - 1 loop
+    s1 := ord[2 * k + 1]; s2 := ord[2 * k + 2];
+    u1 := null; u2 := null;
+    select pp.user_id into u1 from public.tournament_players pp where pp.tid = t.id and pp.seed = s1;
+    select pp.user_id into u2 from public.tournament_players pp where pp.tid = t.id and pp.seed = s2;
+    insert into public.tournament_matches(tid, round, slot, p1, p2, winner, status)
+      values (t.id, 1, k, u1, u2, case when u2 is null then u1 end, case when u2 is null then 'done' else 'playing' end)
+      returning id into mid;
+    if u2 is not null then
+      gid := public._new_code();
+      insert into public.games(id, host, white, black, rated, tournament_id, tmatch)
+        values (gid, u1::text, u1::text, u2::text, false, t.id, mid);
+      update public.tournament_matches set game_id = gid where id = mid;
+    end if;
+  end loop;
+  for k in 0 .. b / 2 - 1 loop   -- byes move straight into round 2
+    if exists (select 1 from public.tournament_matches mm where mm.tid = t.id and mm.round = 1 and mm.slot = k and mm.p2 is null) then
+      perform public._t_advance(t.id, 1, k);
+    end if;
+  end loop;
+end $$;
+
+-- if your opponent has been idle for 10 minutes on their move, you can claim the win
+create or replace function public.tournament_claim_timeout(p_mid bigint) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); m public.tournament_matches; g public.games; mover text;
+begin
+  select * into m from public.tournament_matches mm where mm.id = p_mid for update;
+  if not found or m.status &lt;&gt; 'playing' then raise exception 'that match is not in progress'; end if;
+  if uid is null or uid not in (m.p1, m.p2) then raise exception 'you are not in that match'; end if;
+  select * into g from public.games gg where gg.id = m.game_id for update;
+  if g.result is not null then return; end if;
+  if g.updated_at &gt; now() - interval '10 minutes' then
+    raise exception 'your opponent still has time (10 minutes without a move are needed)';
+  end if;
+  mover := case when g.ply % 2 = 0 then g.white else g.black end;
+  if mover = uid::text then raise exception 'it is your move'; end if;
+  update public.games set result = case when uid::text = g.white then '1-0' else '0-1' end,
+    reason = 'timeout', updated_at = now() where id = g.id;
+  perform public.tournament_resolve(p_mid);
+end $$;
+
 revoke all on function public.buy_skin(text)   from public, anon;
 revoke all on function public.equip_skin(text) from public, anon;
 grant execute on function public.buy_skin(text)   to authenticated;
 grant execute on function public.equip_skin(text) to authenticated;
 revoke all on function public.open_advent_door(int) from public, anon;
 grant execute on function public.open_advent_door(int) to authenticated;
-grant execute on function public.advent_info() to authenticated;</pre>
+grant execute on function public.advent_info() to authenticated;
+revoke all on function public._new_code()                          from public, anon, authenticated;
+revoke all on function public._t_advance(text, int, int)           from public, anon, authenticated;
+revoke all on function public.tournament_resolve(bigint)           from public, anon, authenticated;
+revoke all on function public.create_tournament(text, int)         from public, anon;
+revoke all on function public.join_tournament(text)                from public, anon;
+revoke all on function public.leave_tournament(text)               from public, anon;
+revoke all on function public.cancel_tournament(text)              from public, anon;
+revoke all on function public.start_tournament(text)               from public, anon;
+revoke all on function public.tournament_claim_timeout(bigint)     from public, anon;
+grant execute on function public.create_tournament(text, int)      to authenticated;
+grant execute on function public.join_tournament(text)             to authenticated;
+grant execute on function public.leave_tournament(text)            to authenticated;
+grant execute on function public.cancel_tournament(text)           to authenticated;
+grant execute on function public.start_tournament(text)            to authenticated;
+grant execute on function public.tournament_claim_timeout(bigint)  to authenticated;
+revoke all on function public.daily_info()  from public, anon;
+revoke all on function public.claim_daily() from public, anon;
+grant execute on function public.daily_info()  to authenticated;
+grant execute on function public.claim_daily() to authenticated;</pre>
     <div class="row">
       <button id="copySql">Copy SQL</button>
     </div>
@@ -599,6 +911,7 @@ grant execute on function public.advent_info() to authenticated;</pre>
     <div class="row" style="margin-top:14px">
       <button id="auGo" class="primary">Sign in</button>
       <button id="auLocal">Play locally instead</button>
+      <button id="auBot">Play the computer</button>
     </div>
     <p id="auMsg" class="small err" style="margin-bottom:0"></p>
     <p class="small muted" style="margin:8px 0 0">No email needed. There's also no password reset, so remember your password.</p>
@@ -606,12 +919,28 @@ grant execute on function public.advent_info() to authenticated;</pre>
 
   <!-- Lobby -->
   <div id="lobby" class="hidden">
+    <div id="dailyBanner" class="card hidden">
+      <div class="shophead">
+        <div><b>Daily reward</b><div id="dailySub" class="small muted"></div></div>
+        <button id="dailyBtn" class="primary">Claim</button>
+      </div>
+      <div id="dailyDays" class="dailydays"></div>
+    </div>
     <div id="advBanner" class="card advbanner hidden">
       <div><b>🎄 Holiday advent calendar</b><div id="advBannerSub" class="small" style="opacity:.85"></div></div>
       <button id="advOpen" class="primary">Open calendar</button>
     </div>
     <div class="lgrid">
       <div>
+        <div class="card" style="margin-bottom:14px">
+          <b>Play the computer</b>
+          <div class="row" style="margin-top:10px">
+            <select id="botLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
+            <select id="botColor"><option value="w">I play White</option><option value="b">I play Black</option><option value="random">Random color</option></select>
+            <button id="botStart" class="primary">Start</button>
+          </div>
+          <p class="muted small" style="margin:8px 0 0">Practice games don't change your ELO or earn coins.</p>
+        </div>
         <div class="card" style="margin-bottom:14px">
           <b>Play online</b>
           <div class="opt">
@@ -651,6 +980,22 @@ grant execute on function public.advent_info() to authenticated;</pre>
         </div>
       </div>
       <div>
+        <div class="card" style="margin-bottom:14px">
+          <b>🏆 Tournaments</b>
+          <div class="opt">
+            <h3>Host a bracket</h3>
+            <p class="muted small">Single elimination. The champion wins 10 coins per bracket slot, the runner-up 3.</p>
+            <div class="row"><input id="tName" placeholder="Tournament name" maxlength="30" style="width:170px"><select id="tSize"><option value="4">4 players</option><option value="8" selected>8 players</option><option value="16">16 players</option></select></div>
+            <button id="tCreate" class="primary">Create tournament</button>
+          </div>
+          <div class="opt">
+            <h3>Join with a code</h3>
+            <div class="row"><input id="tJoinCode" placeholder="CODE" maxlength="12" autocomplete="off" style="width:140px;text-transform:uppercase;letter-spacing:3px;font-weight:700;text-align:center"><button id="tJoin" class="primary">Join</button></div>
+          </div>
+          <div id="tLobbyMsg" class="small" style="margin-top:6px"></div>
+          <h4>My tournaments</h4>
+          <div id="myTours"></div>
+        </div>
         <div class="card">
           <b>Friends</b>
           <div class="row" style="margin-top:10px;flex-wrap:nowrap">
@@ -715,6 +1060,16 @@ grant execute on function public.advent_info() to authenticated;</pre>
     <div id="advMsg" class="small" style="margin-top:12px;min-height:20px"></div>
     <p class="muted small" style="margin:6px 0 0">Open a door each day for coins. Door 24 hides an exclusive Holiday skin. Missed doors can still be opened late, through Dec 31.</p>
     <div class="row" style="margin-top:10px"><button id="advClose">Close</button></div>
+  </div>
+</div>
+
+<div id="tourModal" class="modal hidden">
+  <div class="box wide tour">
+    <div class="shophead"><h3 id="tTitle" style="margin:0"></h3><span class="coinpill" id="tCode"></span></div>
+    <div id="tSub" class="small muted" style="margin-top:4px"></div>
+    <div id="tBody"></div>
+    <div id="tMsg" class="small" style="margin-top:10px;min-height:18px"></div>
+    <div class="row" style="margin-top:8px"><button id="tClose">Close</button></div>
   </div>
 </div>
 
@@ -785,7 +1140,8 @@ function skinFor(color){
     const pid=color==="w"?G.row.white:G.row.black;
     const pr=pid && (pid===me?myProf:profCache.get(pid));
     if(pr && pr.skin) id=pr.skin;
-  } else if(myProf && myProf.skin) id=myProf.skin;
+  } else if(G && G.mode==="bot" && color===G.bot.color){ id="classic"; }
+  else if(myProf && myProf.skin) id=myProf.skin;
   return SKINS.some(s=>s.id===id)?id:"classic";
 }
 const glyph = p => glyphFor(skinFor(p[0]),p);
@@ -925,7 +1281,7 @@ function toSAN(s,m,ls){
     if(t==="P") san=(cap?FILES[m.from&7]+"x":"")+sqName(m.to)+(m.promo?"="+m.promo:"");
     else{
       let dis="";
-      const others=ls.filter(o=>o!==m && s.board[o.from]===p && o.to===m.to);
+      const others=ls.filter(o=>o.from!==m.from && s.board[o.from]===p && o.to===m.to);
       if(others.length){
         const sameFile=others.some(o=>(o.from&7)===(m.from&7));
         const sameRank=others.some(o=>(o.from>>3)===(m.from>>3));
@@ -962,6 +1318,110 @@ function outcome(s,keys){
   const k=posKey(s); let n=0; for(const x of keys) if(x===k) n++;
   if(n>=3) return {result:"1/2-1/2",reason:"threefold repetition"};
   return null;
+}
+
+
+/* ---------- computer opponent (this section is also copied into a Web Worker) ---------- */
+const PV={P:100,N:320,B:330,R:500,Q:900,K:0};
+const PST={
+ P:[0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5, 5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
+ N:[-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40, -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30, -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30, -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50],
+ B:[-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10, -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10, -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20],
+ R:[0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0],
+ Q:[-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5, 0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
+ K:[-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10, 20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20]
+};
+const KING_END=[-50,-40,-30,-20,-20,-30,-40,-50, -30,-20,-10,0,0,-10,-20,-30, -30,-10,20,30,30,20,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,20,30,30,20,-10,-30, -30,-30,0,0,0,0,-30,-30, -50,-30,-30,-30,-30,-30,-30,-50];
+
+function botEval(s){
+  const b=s.board; let np=0;
+  for(let i=0;i<64;i++){ const p=b[i]; if(p&&p[1]!=="P"&&p[1]!=="K") np+=PV[p[1]]; }
+  const endg=np<2600; let sc=0;
+  for(let i=0;i<64;i++){
+    const p=b[i]; if(!p) continue;
+    const t=p[1], white=p[0]==="w", idx=white?i:i^56;
+    const v=PV[t]+(t==="K"?(endg?KING_END[idx]:PST.K[idx]):PST[t][idx]);
+    sc+=white?v:-v;
+  }
+  return s.turn==="w"?sc:-sc;
+}
+function botOrder(s,ls){
+  const b=s.board;
+  for(const m of ls){
+    const v=b[m.to]; let o=0;
+    if(v) o=10*PV[v[1]]-PV[b[m.from][1]]; else if(m.flag==="ep") o=900;
+    if(m.promo) o+=PV[m.promo];
+    m.o=o;
+  }
+  return ls.sort((a,c)=>c.o-a.o);
+}
+function botQ(s,alpha,beta,ply,c){
+  if((++c.n&1023)===0&&Date.now()>c.end) c.stop=true;
+  if(c.stop) return 0;
+  const chk=inCheck(s);
+  if(!chk){ const sc=botEval(s); if(sc>=beta) return beta; if(sc>alpha) alpha=sc; }
+  if(ply>=24) return botEval(s);
+  let ls=legal(s);
+  if(!ls.length) return chk?-(30000-ply):0;
+  if(!chk) ls=ls.filter(m=>s.board[m.to]||m.flag==="ep"||m.promo);
+  botOrder(s,ls);
+  for(const m of ls){
+    const v=-botQ(apply(s,m),-beta,-alpha,ply+1,c);
+    if(c.stop) return 0;
+    if(v>=beta) return beta;
+    if(v>alpha) alpha=v;
+  }
+  return alpha;
+}
+function botNeg(s,d,alpha,beta,ply,c){
+  if((++c.n&1023)===0&&Date.now()>c.end) c.stop=true;
+  if(c.stop) return 0;
+  if(s.half>=100) return 0;
+  const chk=inCheck(s);
+  if(chk&&ply<24) d++;
+  if(d<=0) return botQ(s,alpha,beta,ply,c);
+  const ls=botOrder(s,legal(s));
+  if(!ls.length) return chk?-(30000-ply):0;
+  for(const m of ls){
+    const v=-botNeg(apply(s,m),d-1,-beta,-alpha,ply+1,c);
+    if(c.stop) return 0;
+    if(v>=beta) return beta;
+    if(v>alpha) alpha=v;
+  }
+  return alpha;
+}
+const BOT_LEVELS={easy:{depth:1,noise:220,ms:300},medium:{depth:3,noise:12,ms:900},hard:{depth:8,noise:0,ms:2200}};
+function botChoose(s,keys,level){
+  const cfg=BOT_LEVELS[level]||BOT_LEVELS.medium;
+  let order=botOrder(s,legal(s));
+  if(!order.length) return null;
+  if(order.length===1) return order[0];
+  const c={n:0,end:Date.now()+cfg.ms,stop:false};
+  let scored=null;
+  for(let d=1;d<=cfg.depth;d++){
+    const cur=[]; let alpha=-1e9;
+    for(const m of order){
+      const s2=apply(s,m), k=posKey(s2); let rep=0;
+      for(const x of keys) if(x===k) rep++;
+      let sc;
+      if(rep>=2) sc=0;                                   // would be a threefold draw
+      else sc=-botNeg(s2,d-1,-1e9,cfg.noise?1e9:-alpha,1,c);
+      if(c.stop) break;
+      if(!cfg.noise&&cur.length&&sc<=alpha) sc=alpha-1;   // fail-low: not better than the best so far
+      cur.push({m,sc}); if(sc>alpha) alpha=sc;
+    }
+    if(c.stop) break;
+    scored=cur.sort((a,b)=>b.sc-a.sc);
+    order=scored.map(x=>x.m);
+    if(scored[0].sc>29000) break;                        // forced mate found
+  }
+  if(!scored) return order[Math.floor(Math.random()*order.length)];
+  let best=null,bs=-1e18;
+  for(const x of scored){
+    const v=x.sc+(cfg.noise?(Math.random()*2-1)*cfg.noise+Math.random()*3:0);
+    if(v>bs){ bs=v; best=x.m; }
+  }
+  return best;
 }
 
 /* ============================ APP ============================ */
@@ -1025,10 +1485,12 @@ function connect(cfg){
 const SCHEMA_ERR=/relation|schema cache|does not exist|column|42P01|42703|PGRST20/i;
 async function schemaOk(){
   const r=await Promise.all([
-    sb.from("profiles").select("id,username_lc,elo,avatar,coins,skin,owned_skins").limit(1),
+    sb.from("profiles").select("id,username_lc,elo,avatar,coins,skin,owned_skins,last_daily,daily_streak").limit(1),
     sb.from("friendships").select("id").limit(1),
     sb.from("queue").select("user_id").limit(1),
-    sb.from("games").select("id,rated,invited,elo_applied,white_delta,coins_applied,white_coins").limit(1),
+    sb.from("games").select("id,rated,invited,elo_applied,white_delta,coins_applied,white_coins,tournament_id,tmatch").limit(1),
+    sb.from("tournaments").select("id,size,status,rounds").limit(1),
+    sb.from("tournament_matches").select("id,tid,round,slot,draws").limit(1),
     sb.from("advent_claims").select("day,coins,skin").limit(1),
   ]);
   return !r.some(x=>x.error && SCHEMA_ERR.test((x.error.message||"")+(x.error.code||"")));
@@ -1202,15 +1664,17 @@ function stopPresence(){ if(presence&&sb){ sb.removeChannel(presence); } presenc
 
 /* ---------- lobby ---------- */
 function route(){
-  const code=new URLSearchParams(location.search).get("game");
-  if(code) openOnline(code.toUpperCase()); else goLobby();
+  const qs=new URLSearchParams(location.search), code=qs.get("game"), tc=qs.get("tournament");
+  if(code) openOnline(code.toUpperCase());
+  else if(tc){ goLobby(); history.replaceState(null,"",location.pathname); openTournament(tc.toUpperCase()); }
+  else goLobby();
 }
 function goLobby(){
-  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe(); loadAdvent();
+  teardown(); G=null; show("lobby"); loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
 }
 function lobbyPoll(){
   if(!me||!lobbyVisible()) return;
-  loadSocial();
+  loadSocial(); loadMyTournaments();
   if(++lobbyTick%5===0){ loadBoard(); refreshMe(); }
 }
 
@@ -1336,12 +1800,14 @@ $("#joinBtn").onclick=()=>{
 };
 $("#joinCode").addEventListener("keydown",e=>{ if(e.key==="Enter") $("#joinBtn").click(); });
 $("#localBtn").onclick=()=>openLocal();
+$("#botStart").onclick=()=>openBot($("#botLevel").value,$("#botColor").value);
+$("#auBot").onclick=()=>openBot("medium","w");
 $("#localBtn2").onclick=()=>openLocal();
 
 /* ---------- game state ---------- */
 function newG(mode,id){
   return {mode,id,row:null,role:"s",state:initial(),hist:[],keys:[posKey(initial())],
-          last:null,over:null,sel:null,targets:[],flipped:false,busy:false,viewPly:null,finishTried:false};
+          last:null,over:null,sel:null,targets:[],flipped:false,busy:false,viewPly:null,finishTried:false,bot:null,thinking:false};
 }
 
 function rebuild(moves){
@@ -1392,6 +1858,53 @@ function openLocal(){
 function teardown(){
   if(channel&&sb){ sb.removeChannel(channel); channel=null; }
   clearInterval(pollTimer); pollTimer=null;
+  stopBot();
+}
+
+/* ---------- play the computer ---------- */
+const ENGINE_SRC=document.currentScript.textContent.split("/* ============================ APP ====")[0];
+let botWorker=null, botWorkerFailed=false, botSeq=0, botCb=null;
+function stopBot(){
+  botSeq++;
+  if(botWorker){ try{botWorker.terminate();}catch(e){} botWorker=null; }
+  if(G) G.thinking=false;
+}
+function getBotWorker(){
+  if(botWorker) return botWorker;
+  if(botWorkerFailed) return null;
+  try{
+    const src=ENGINE_SRC+"\nonmessage=e=>{const d=e.data;postMessage({id:d.id,move:botChoose(d.state,d.keys,d.level)});};";
+    const w=new Worker(URL.createObjectURL(new Blob([src],{type:"text/javascript"})));
+    w.onmessage=e=>{ if(botCb) botCb(e.data); };
+    w.onerror=()=>{ botWorkerFailed=true; botWorker=null; if(G&&G.mode==="bot"&&G.thinking) botRequest(); };
+    botWorker=w;
+  }catch(err){ botWorkerFailed=true; botWorker=null; }
+  return botWorker;
+}
+function botRequest(){
+  const g=G, id=++botSeq, t0=Date.now();
+  g.thinking=true; render();
+  const finish=m=>{
+    setTimeout(()=>{
+      if(G!==g||botSeq!==id||g.over) return;
+      g.thinking=false;
+      const mv=m&&legal(g.state).find(x=>x.from===m.from&&x.to===m.to&&(x.promo||null)===(m.promo||null));
+      if(mv) playMove(mv); else render();
+    },Math.max(0,450-(Date.now()-t0)));
+  };
+  const w=getBotWorker();
+  if(w){
+    botCb=res=>{ if(res.id===id) finish(res.move); };
+    w.postMessage({id,state:g.state,keys:g.keys,level:g.bot.level});
+  } else setTimeout(()=>finish(botChoose(g.state,g.keys,g.bot.level)),30);
+}
+function openBot(level,color){
+  teardown(); stopSearch(false,true);
+  history.replaceState(null,"",location.pathname);
+  if(color==="random") color=Math.random()<.5?"w":"b";
+  G=newG("bot",null); G.role=color; G.flipped=color==="b"; G.bot={color:opp(color),level};
+  show("game"); render();
+  if(G.bot.color==="w") botRequest();
 }
 
 function subscribe(id){
@@ -1451,6 +1964,7 @@ async function maybeFinish(){
 function canMove(){
   if(!G||G.over||G.busy||G.viewPly!==null) return false;
   if(G.mode==="local") return true;
+  if(G.mode==="bot") return G.state.turn===G.role;
   const r=G.row;
   return r.white&&r.black&&G.role===G.state.turn;
 }
@@ -1493,9 +2007,13 @@ async function playMove(m){
   const oc=outcome(s2,keys);
   const mv=[m.from,m.to,m.promo||null];
 
-  if(G.mode==="local"){
+  if(G.mode==="local"||G.mode==="bot"){
     G.state=s2; G.keys=keys; G.hist.push({san,m,captured}); G.last=m;
-    G.sel=null; G.targets=[]; G.over=oc; G.flipped=false; render(); return;
+    G.sel=null; G.targets=[]; G.over=oc; G.viewPly=null;
+    if(G.mode==="local") G.flipped=false;
+    render();
+    if(G.mode==="bot"&&!oc&&G.state.turn===G.bot.color) botRequest();
+    return;
   }
 
   G.busy=true; G.sel=null; G.targets=[]; render();
@@ -1516,13 +2034,18 @@ function flash(t){ $("#status").textContent=t; setTimeout(render,2500); }
 
 $("#flipBtn").onclick=()=>{ G.flipped=!G.flipped; render(); };
 $("#leaveBtn").onclick=()=>{
-  const wasLocal=G&&G.mode==="local";
+  const wasLocal=G&&(G.mode==="local"||G.mode==="bot");
+  const tid=G&&G.mode==="online"&&G.row?G.row.tournament_id:null;
   history.replaceState(null,"",location.pathname);
-  if(wasLocal&&!me){ teardown(); G=null; show("auth"); } else goLobby();
+  if(wasLocal&&!me){ teardown(); G=null; show("auth"); } else { goLobby(); if(tid) openTournament(tid); }
 };
 $("#resignBtn").onclick=async()=>{
   if(!G||G.over) return;
-  if(G.mode==="local"){ G.over={result:G.state.turn==="w"?"0-1":"1-0",reason:"resignation"}; return render(); }
+  if(G.mode==="local"||G.mode==="bot"){
+    if(G.mode==="bot") stopBot();
+    G.over={result:G.mode==="bot"?(G.bot.color==="w"?"1-0":"0-1"):(G.state.turn==="w"?"0-1":"1-0"),reason:"resignation"};
+    return render();
+  }
   if(G.role==="s") return;
   if(!confirm("Resign this game?")) return;
   const result=G.role==="w"?"0-1":"1-0";
@@ -1583,7 +2106,10 @@ function render(){
   const strip=(el,c)=>{
     const colorName=c==="w"?"White":"Black";
     let who;
-    if(G.mode==="local"){
+    if(G.mode==="bot"){
+      if(c===G.bot.color) who=`${avatarHTML("emoji:🤖|#566573","Computer",34)}<div><div class="name">Computer</div><div class="sub">${colorName} · ${({easy:"Easy",medium:"Medium",hard:"Hard"})[G.bot.level]}</div></div>`;
+      else{ const nm=myProf?myProf.username:"You"; who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)} (you)</div><div class="sub">${colorName}</div></div>`; }
+    } else if(G.mode==="local"){
       who=`${avatarHTML(null,colorName,34)}<div><div class="name">${colorName}</div></div>`;
     } else {
       const id=c==="w"?G.row.white:G.row.black;
@@ -1612,6 +2138,8 @@ function render(){
     text=inv?"Waiting for "+inv.username+" to accept…":G.row.host===me?"Waiting for your opponent to join…":"Waiting for the host…";
   } else if(G.mode==="online"&&G.role==="s"){
     text=(s.turn==="w"?"White":"Black")+" to move (spectating)";
+  } else if(G.mode==="bot"){
+    text=G.thinking||G.state.turn===G.bot.color?"Computer is thinking…":(inCheck(G.state)?"You're in check! Your move.":"Your move");
   } else if(inCheck(G.state)){
     text=(G.state.turn==="w"?"White":"Black")+" is in check!"+(G.mode==="online"&&G.role===G.state.turn?" Your move.":"");
   } else if(G.mode==="online"){
@@ -1619,8 +2147,10 @@ function render(){
   } else text=(G.state.turn==="w"?"White":"Black")+" to move";
   if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
   st.textContent=text;
-  let metaTxt=G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
-  if(G.mode==="online"&&G.row.coins_applied&&G.role!=="s"){
+  let metaTxt=G.mode==="bot"?"Vs computer ("+G.bot.level+") — no ELO or coins":G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+  if(G.mode==="online"&&G.row.tournament_id) metaTxt="Tournament match — winner advances"+(G.over&&G.over.result==="1/2-1/2"?" · draw: replay with swapped colours (see the bracket)":"");
+  $("#leaveBtn").textContent=G.mode==="online"&&G.row.tournament_id?"Back to bracket":"Leave";
+  if(G.mode==="online"&&G.row.coins_applied&&G.role!=="s"&&!G.row.tournament_id){
     const earned=G.role==="w"?G.row.white_coins:G.row.black_coins;
     metaTxt+=earned>0?" · +"+earned+" 🪙":" · no coins (game too short)";
   }
@@ -1737,6 +2267,174 @@ $("#advOpen").onclick=openAdvent;
 $("#advClose").onclick=()=>$("#adventModal").classList.add("hidden");
 $("#adventModal").onclick=e=>{ if(e.target.id==="adventModal") $("#adventModal").classList.add("hidden"); };
 $("#doors").onclick=e=>{ const b=e.target.closest("button[data-day]"); if(b) openDoor(+b.dataset.day); };
+
+/* ---------- daily reward ---------- */
+const DAILY=[10,15,20,25,30,40,75];
+const dly={today:"",claimed:true,streak:0,ready:false};
+async function loadDaily(){
+  if(!me) return;
+  const {data}=await sb.rpc("daily_info");
+  if(!data) return;
+  Object.assign(dly,data,{ready:true});
+  drawDaily();
+}
+function drawDaily(){
+  const b=$("#dailyBanner");
+  if(!dly.ready){ b.classList.add("hidden"); return; }
+  b.classList.remove("hidden");
+  const s=dly.streak, filled=dly.claimed?((s-1)%7)+1:(s%7), now=dly.claimed?-1:filled;
+  $("#dailyDays").innerHTML=DAILY.map((c,i)=>`<div class="dd ${i<filled?"got":""} ${i===now?"now":""} ${i===6?"big":""}">Day ${i+1}<b>${i<filled?"✓":"+"+c}</b>${i<filled?"+"+c:""}</div>`).join("");
+  $("#dailyBtn").disabled=dly.claimed;
+  $("#dailyBtn").textContent=dly.claimed?"Claimed ✓":"Claim +"+DAILY[filled%7];
+  $("#dailySub").textContent=dly.claimed?`Streak: ${s} day${s===1?"":"s"}. Come back tomorrow for +${DAILY[s%7]} coins.`:(s?`Streak: ${s} day${s===1?"":"s"} — claim today to keep it going!`:"Claim every day to build a streak.");
+}
+$("#dailyBtn").onclick=async()=>{
+  $("#dailyBtn").disabled=true;
+  const {data,error}=await sb.rpc("claim_daily");
+  if(error){ $("#dailySub").textContent=error.message; await loadDaily(); return; }
+  dly.claimed=true; dly.streak=data.streak;
+  await refreshMe(); drawDaily();
+  $("#dailySub").textContent=`+${data.coins} coins! Streak: ${data.streak} day${data.streak===1?"":"s"}.`;
+};
+
+/* ---------- tournaments ---------- */
+let tView=null, tTimer=null;
+const tRoundName=(r,n)=>r===n?"Final":r===n-1?"Semifinals":r===n-2?"Quarterfinals":"Round "+r;
+const tMsg=(t,c="muted")=>setMsg($("#tMsg"),t,c);
+
+async function loadMyTournaments(){
+  if(!me) return;
+  const {data:mine}=await sb.from("tournament_players").select("tid").eq("user_id",me);
+  const ids=(mine||[]).map(x=>x.tid), box=$("#myTours");
+  if(!ids.length){ box.innerHTML=`<div class="muted small">You aren't in any tournaments yet.</div>`; return; }
+  const [a,b,c]=await Promise.all([
+    sb.from("tournaments").select("*").in("id",ids).order("created_at",{ascending:false}).limit(8),
+    sb.from("tournament_matches").select("tid,game_id,p1,p2").in("tid",ids).eq("status","playing"),
+    sb.from("tournament_players").select("tid").in("tid",ids)]);
+  const ready=new Map(); (b.data||[]).forEach(m=>{ if(m.p1===me||m.p2===me) ready.set(m.tid,m.game_id); });
+  const cnt={}; (c.data||[]).forEach(x=>cnt[x.tid]=(cnt[x.tid]||0)+1);
+  const label=t=>t.status==="open"?`Open · ${cnt[t.id]||0}/${t.size} players`:t.status==="running"?"In progress":t.status==="finished"?(t.winner===me?"You won! 🏆":"Finished"):"Cancelled";
+  box.innerHTML=(a.data||[]).map(t=>`<div class="frow"><div class="fmain"><b>${esc(t.name)}</b><div class="small muted">${t.id} · ${label(t)}${ready.has(t.id)?` · <span class="online">your match is ready</span>`:""}</div></div><div class="fbtns">${ready.has(t.id)?`<button class="primary sm" data-act="play" data-gid="${esc(ready.get(t.id))}">Play now</button>`:""}<button class="sm" data-act="view" data-tid="${esc(t.id)}">View</button></div></div>`).join("");
+}
+$("#myTours").addEventListener("click",e=>{
+  const b=e.target.closest("button[data-act]"); if(!b) return;
+  if(b.dataset.act==="view") openTournament(b.dataset.tid);
+  else if(b.dataset.act==="play"){ history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid); }
+});
+$("#tCreate").onclick=async()=>{
+  const m=$("#tLobbyMsg"); setMsg(m,"Creating…","muted");
+  const {data,error}=await sb.rpc("create_tournament",{p_name:$("#tName").value,p_size:+$("#tSize").value});
+  if(error){ setMsg(m,error.message,"err"); return; }
+  setMsg(m,"",""); $("#tName").value=""; loadMyTournaments(); openTournament(data);
+};
+async function joinTournamentCode(){
+  const m=$("#tLobbyMsg"), code=$("#tJoinCode").value.replace(/[^A-Za-z0-9]/g,"").toUpperCase();
+  if(!code){ setMsg(m,"Enter the tournament code.","err"); return; }
+  setMsg(m,"Joining…","muted");
+  const {error}=await sb.rpc("join_tournament",{p_code:code});
+  if(error){ setMsg(m,error.message,"err"); return; }
+  setMsg(m,"",""); $("#tJoinCode").value=""; loadMyTournaments(); openTournament(code);
+}
+$("#tJoin").onclick=joinTournamentCode;
+$("#tJoinCode").addEventListener("keydown",e=>{ if(e.key==="Enter") joinTournamentCode(); });
+
+function openTournament(code){
+  tView=code; clearInterval(tTimer);
+  $("#tTitle").textContent="Tournament"; $("#tCode").textContent=code; $("#tSub").textContent=""; $("#tBody").innerHTML=""; tMsg("");
+  $("#tourModal").classList.remove("hidden");
+  tLoad(); tTimer=setInterval(tLoad,3000);
+}
+function closeTournament(){ clearInterval(tTimer); tTimer=null; tView=null; $("#tourModal").classList.add("hidden"); }
+$("#tClose").onclick=closeTournament;
+$("#tourModal").onclick=e=>{ if(e.target.id==="tourModal") closeTournament(); };
+
+async function tLoad(){
+  const id=tView; if(!id||!sb) return;
+  const [a,b,c]=await Promise.all([
+    sb.from("tournaments").select("*").eq("id",id).maybeSingle(),
+    sb.from("tournament_players").select("*").eq("tid",id),
+    sb.from("tournament_matches").select("*").eq("tid",id).order("round").order("slot")]);
+  if(tView!==id) return;
+  const t=a.data;
+  if(!t){ $("#tTitle").textContent="Not found"; tMsg("No tournament with code "+id+".","err"); clearInterval(tTimer); return; }
+  const pl=b.data||[], ms=c.data||[];
+  await loadProfiles([...pl.map(p=>p.user_id),...ms.flatMap(m=>[m.p1,m.p2]),t.winner,t.runner_up]);
+  const live=ms.filter(m=>m.status==="playing"&&m.game_id), games=new Map();
+  if(live.length){
+    const {data:gs}=await sb.from("games").select("id,ply,updated_at,result,white,black").in("id",live.map(m=>m.game_id));
+    (gs||[]).forEach(g=>games.set(g.id,g));
+  }
+  if(tView!==id) return;
+  tDraw(t,pl,ms,games);
+}
+
+function tDraw(t,pl,ms,games){
+  const prof=id=>profCache.get(id), member=pl.some(p=>p.user_id===me), isHost=t.host===me;
+  const seeds=new Map(pl.map(p=>[p.user_id,p.seed]));
+  $("#tTitle").textContent=t.name; $("#tCode").textContent=t.id;
+  const playing=ms.filter(m=>m.status==="playing");
+  const curRound=playing.length?Math.min(...playing.map(m=>m.round)):0;
+  $("#tSub").textContent={open:`Waiting for players (${pl.length}/${t.size}) · hosted by ${prof(t.host)?prof(t.host).username:"…"}`,
+    running:`In progress${curRound?" · "+tRoundName(curRound,t.rounds):""} · champion wins ${t.size*10} coins`,
+    finished:"Finished",cancelled:"Cancelled by the host"}[t.status];
+  let h="";
+  if(t.status==="open"){
+    h+=`<div class="roster"><h4>Players</h4>`+pl.map(p=>{const u=prof(p.user_id);return `<div class="frow">${avatarHTML(u&&u.avatar,u&&u.username,30)}<div class="fmain"><b>${esc(u?u.username:"…")}${p.user_id===me?" (you)":""}${p.user_id===t.host?" · host":""}</b><div class="small muted">ELO ${u?u.elo:"?"}</div></div></div>`;}).join("")+`</div>`;
+    h+=`<p class="muted small">Share the code <b>${esc(t.id)}</b> so players can join. Seeds are set by ELO when it starts; top seeds get byes if the bracket isn't full.</p><div class="row">`;
+    if(isHost) h+=`<button class="primary" data-act="start" ${pl.length<3?"disabled":""}>Start tournament${pl.length<3?" (need 3+ players)":""}</button><button class="danger" data-act="cancel">Cancel</button>`;
+    else if(member) h+=`<button data-act="leave">Leave tournament</button>`;
+    else h+=`<button class="primary" data-act="join" ${pl.length>=t.size?"disabled":""}>${pl.length>=t.size?"Full":"Join this tournament"}</button>`;
+    h+=`<button data-act="copy">Copy code</button></div>`;
+  } else if(t.status==="cancelled"){
+    h+=`<p class="muted">This tournament was cancelled before it started.</p>`;
+  } else {
+    if(t.status==="finished"){
+      const w=prof(t.winner), r=prof(t.runner_up);
+      h+=`<div class="champ">🏆 Champion: ${esc(w?w.username:"?")}${t.winner===me?" (you!)":""} · +${t.size*10} coins${r?` <span style="font-weight:400;opacity:.85"> · runner-up ${esc(r.username)} +${t.size*3}</span>`:""}</div>`;
+    }
+    const key=new Map(ms.map(m=>[m.round+"."+m.slot,m]));
+    h+=`<div class="bracket">`;
+    for(let r=1;r<=t.rounds;r++){
+      h+=`<div class="rcol"><h4>${tRoundName(r,t.rounds)}</h4><div class="rms">`;
+      for(let s=0;s<Math.pow(2,t.rounds-r);s++) h+=tMatchCard(key.get(r+"."+s),r,seeds,games);
+      h+=`</div></div>`;
+    }
+    h+=`</div><p class="muted small" style="margin:8px 0 0">Tournament games are unrated. A drawn match is replayed with colours swapped (after 3 draws the higher seed advances). If your opponent is idle for 10 minutes on their move, you can claim the win.</p>`;
+  }
+  $("#tBody").innerHTML=h;
+}
+
+function tMatchCard(m,r,seeds,games){
+  const mine=!!m&&(m.p1===me||m.p2===me);
+  const row=uid=>{
+    if(!uid) return `<div class="bp tbd"><span class="sd"></span>${m&&m.status!=="pending"&&r===1?"BYE":"TBD"}</div>`;
+    const u=profCache.get(uid), cls=m.winner?(m.winner===uid?"win":"lose"):"";
+    return `<div class="bp ${cls}"><span class="sd">${seeds.get(uid)??""}</span>${avatarHTML(u&&u.avatar,u&&u.username,20)}<span class="nm">${esc(u?u.username:"…")}${uid===me?" (you)":""}</span></div>`;
+  };
+  let foot;
+  if(!m||m.status==="pending") foot=`<span>Waiting</span>`;
+  else if(m.status==="done") foot=`<span>${m.p2?"Final result":"Bye"}</span>`;
+  else if(mine){
+    const g=games.get(m.game_id), idle=g&&!g.result&&Date.now()-new Date(g.updated_at)>10*60*1000&&(g.ply%2===0?g.white:g.black)!==me;
+    foot=`<span>${m.draws?"Replay #"+(m.draws+1):"Your match"}</span><span><button class="primary sm" data-act="play" data-gid="${esc(m.game_id)}">Play</button>${idle?` <button class="sm" data-act="claim" data-mid="${m.id}">Claim win</button>`:""}</span>`;
+  } else foot=`<span>In progress${m.draws?" · replay #"+(m.draws+1):""}</span>`;
+  return `<div class="bm ${mine&&m.status==="playing"?"mine":""}">${row(m?m.p1:null)}${row(m?m.p2:null)}<div class="bf">${foot}</div></div>`;
+}
+
+$("#tBody").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-act]"); if(!b||b.disabled) return;
+  const act=b.dataset.act, code=tView;
+  if(act==="play"){ closeTournament(); history.replaceState(null,"","?game="+b.dataset.gid); openOnline(b.dataset.gid); return; }
+  if(act==="copy"){ navigator.clipboard.writeText(code); b.textContent="Copied ✓"; return; }
+  if(act==="cancel"&&!confirm("Cancel this tournament?")) return;
+  const calls={join:["join_tournament",{p_code:code}],leave:["leave_tournament",{p_code:code}],start:["start_tournament",{p_code:code}],
+    cancel:["cancel_tournament",{p_code:code}],claim:["tournament_claim_timeout",{p_mid:+b.dataset.mid}]};
+  tMsg("Working…");
+  const {error}=await sb.rpc(...calls[act]);
+  if(error){ tMsg(error.message,"err"); return; }
+  tMsg(act==="start"?"Tournament started — good luck!":"","ok");
+  await tLoad(); loadMyTournaments();
+});
 
 /* ---------- boot ---------- */
 (async function boot(){
