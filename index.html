@@ -216,9 +216,10 @@
   .pc[data-skin="royal"].b{background:linear-gradient(165deg,#c9a7ff 0%,#7a3fd1 50%,#2e0f63 100%);-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
   [data-skin="diamond"]{--light:#d3e6f2;--dark:#6f98b8}
   .pc[data-skin="diamond"]{text-shadow:none;filter:drop-shadow(0 0 1.2px rgba(0,0,0,.9)) drop-shadow(0 1px 1px rgba(0,0,0,.5))}
-  .pc[data-skin="diamond"].w{background:linear-gradient(110deg,#e6fbff 0%,#7fe9ff 30%,#ffffff 50%,#7fe9ff 70%,#bdf3ff 100%);background-size:250% 100%;animation:shimmer 3.2s linear infinite;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
-  .pc[data-skin="diamond"].b{background:linear-gradient(110deg,#6a5cff 0%,#b06bff 30%,#f1e4ff 50%,#b06bff 70%,#5a49e6 100%);background-size:250% 100%;animation:shimmer 3.2s linear infinite;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="diamond"].w{background:linear-gradient(110deg,#e6fbff 0%,#7fe9ff 30%,#ffffff 50%,#7fe9ff 70%,#bdf3ff 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
+  .pc[data-skin="diamond"].b{background:linear-gradient(110deg,#6a5cff 0%,#b06bff 30%,#f1e4ff 50%,#b06bff 70%,#5a49e6 100%);background-size:250% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-fill-color:transparent}
   @keyframes shimmer{to{background-position:-250% 0}}
+  .sq.sel .pc[data-skin="diamond"]{animation:shimmer 3.2s linear infinite}
   @media (prefers-reduced-motion:reduce){.pc[data-skin="diamond"]{animation:none!important}}
 
   [data-skin="terminal"]{--light:#10261a;--dark:#08140d}
@@ -1552,6 +1553,8 @@ function botChoose(s,keys,level){
 
 /* ============================ APP ============================ */
 const $ = s => document.querySelector(s);
+// only touch the DOM when the markup actually changed (avoids needless re-layout/flicker on polling)
+const setHTML=(el,h)=>{ if(el._h!==h){ el.innerHTML=h; el._h=h; } };
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const setMsg = (el, text, cls="") => { el.textContent = text; el.className = "small " + cls; };
 
@@ -1676,7 +1679,7 @@ async function onSession(session){
     return;
   }
   startPresence(); guestKeepAlive();
-  clearInterval(lobbyTimer); lobbyTimer=setInterval(lobbyPoll,4000);
+  clearInterval(lobbyTimer); lobbyTimer=setInterval(lobbyPoll,5000);
   route();
 }
 
@@ -1828,16 +1831,22 @@ function route(){
 function goLobby(){
   teardown(); G=null; show("lobby"); applyGuestUI(); { let t="play"; try{ t=localStorage.getItem("cu_tab")||"play"; }catch(e){} lobbyTab(t); } loadSocial(); loadBoard(); refreshMe(); loadAdvent(); loadDaily(); loadMyTournaments();
 }
+function curTab(){ const b=document.querySelector("#lobbyTabs button.on"); return b?b.dataset.pane:"play"; }
 function lobbyPoll(){
-  if(!me||!lobbyVisible()) return;
-  loadSocial(); loadMyTournaments();
-  if(++lobbyTick%5===0){ loadBoard(); refreshMe(); }
+  if(!me||!lobbyVisible()||document.hidden) return;
+  // only refresh what is on screen every tick; everything else every ~30-60 s
+  const t=++lobbyTick, tab=curTab();
+  if(tab==="social"||t%6===0) loadSocial();
+  if(tab==="tour"||t%6===0) loadMyTournaments();
+  if(tab==="social"?t%3===0:t%12===0) loadBoard();
+  if(t%5===0) refreshMe();
 }
+document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&me&&lobbyVisible()){ loadSocial(); loadMyTournaments(); } });
 
 async function loadBoard(){
   const {data}=await sb.from("profiles").select("id,username,avatar,elo,wins,losses,draws").eq("is_guest",false).order("elo",{ascending:false}).order("wins",{ascending:false}).limit(10);
   (data||[]).forEach(p=>profCache.set(p.id,{...profCache.get(p.id),...p}));
-  $("#board10").innerHTML=(data||[]).map((p,i)=>`<div class="lrow ${p.id===me?"mine":""}"><span class="rank">${i+1}</span>${avatarHTML(p.avatar,p.username,28)}<span class="nm">${esc(p.username)}</span><span class="elo">${p.elo}</span></div>`).join("")||`<div class="muted small">No players yet.</div>`;
+  setHTML($("#board10"),(data||[]).map((p,i)=>`<div class="lrow ${p.id===me?"mine":""}"><span class="rank">${i+1}</span>${avatarHTML(p.avatar,p.username,28)}<span class="nm">${esc(p.username)}</span><span class="elo">${p.elo}</span></div>`).join("")||`<div class="muted small">No players yet.</div>`);
 }
 
 async function loadSocial(){
@@ -1869,7 +1878,7 @@ function renderFriends(){
   const fr=[...S.friends].sort((a,b)=>(online.has(b.p.id)-online.has(a.p.id))||a.p.username.localeCompare(b.p.username));
   h+=fr.length?fr.map(x=>row(x.p,`<span class="${online.has(x.p.id)?"online":""}">${online.has(x.p.id)?"● online":"offline"}</span> · ELO ${x.p.elo}`,`<button class="primary sm" data-act="challenge" data-uid="${x.p.id}">Challenge</button><button class="sm" data-act="del" data-id="${x.fid}" title="Remove friend">✕</button>`)).join(""):`<div class="muted small">No friends yet — add someone by username above.</div>`;
   if(S.outgoing.length) h+=`<h4>Sent requests</h4>`+S.outgoing.map(x=>row(x.p,"pending",`<button class="sm" data-act="del" data-id="${x.fid}">Cancel</button>`)).join("");
-  el.innerHTML=h;
+  setHTML(el,h);
 }
 
 $("#social").addEventListener("click",async e=>{
@@ -2075,7 +2084,7 @@ function subscribe(id){
     .subscribe();
   let polls=0;
   pollTimer=setInterval(async()=>{
-    if(!G||G.mode!=="online") return;
+    if(!G||G.mode!=="online"||document.hidden) return;
     const {data}=await sb.from("games").select("*").eq("id",id).maybeSingle();
     if(data) applyRow(data);
     if(++polls%5===0&&G&&G.row){
@@ -2487,7 +2496,7 @@ async function loadMyTournaments(){
   if(!me) return;
   const {data:mine}=await sb.from("tournament_players").select("tid").eq("user_id",me);
   const ids=(mine||[]).map(x=>x.tid), box=$("#myTours");
-  if(!ids.length){ box.innerHTML=`<div class="muted small">You aren't in any tournaments yet.</div>`; return; }
+  if(!ids.length){ setHTML(box,`<div class="muted small">You aren't in any tournaments yet.</div>`); return; }
   const [a,b,c]=await Promise.all([
     sb.from("tournaments").select("*").in("id",ids).order("created_at",{ascending:false}).limit(8),
     sb.from("tournament_matches").select("tid,game_id,p1,p2").in("tid",ids).eq("status","playing"),
@@ -2495,7 +2504,7 @@ async function loadMyTournaments(){
   const ready=new Map(); (b.data||[]).forEach(m=>{ if(m.p1===me||m.p2===me) ready.set(m.tid,m.game_id); });
   const cnt={}; (c.data||[]).forEach(x=>cnt[x.tid]=(cnt[x.tid]||0)+1);
   const label=t=>t.status==="open"?`Open · ${cnt[t.id]||0}/${t.size} players`:t.status==="running"?"In progress":t.status==="finished"?(t.winner===me?"You won! 🏆":"Finished"):"Cancelled";
-  box.innerHTML=(a.data||[]).map(t=>`<div class="frow"><div class="fmain"><b>${esc(t.name)}</b><div class="small muted">${t.id} · ${label(t)}${ready.has(t.id)?` · <span class="online">your match is ready</span>`:""}</div></div><div class="fbtns">${ready.has(t.id)?`<button class="primary sm" data-act="play" data-gid="${esc(ready.get(t.id))}">Play now</button>`:""}<button class="sm" data-act="view" data-tid="${esc(t.id)}">View</button></div></div>`).join("");
+  setHTML(box,(a.data||[]).map(t=>`<div class="frow"><div class="fmain"><b>${esc(t.name)}</b><div class="small muted">${t.id} · ${label(t)}${ready.has(t.id)?` · <span class="online">your match is ready</span>`:""}</div></div><div class="fbtns">${ready.has(t.id)?`<button class="primary sm" data-act="play" data-gid="${esc(ready.get(t.id))}">Play now</button>`:""}<button class="sm" data-act="view" data-tid="${esc(t.id)}">View</button></div></div>`).join(""));
 }
 $("#myTours").addEventListener("click",e=>{
   const b=e.target.closest("button[data-act]"); if(!b) return;
@@ -2522,9 +2531,9 @@ $("#tJoinCode").addEventListener("keydown",e=>{ if(e.key==="Enter") joinTourname
 
 function openTournament(code){
   tView=code; clearInterval(tTimer);
-  $("#tTitle").textContent="Tournament"; $("#tCode").textContent=code; $("#tSub").textContent=""; $("#tBody").innerHTML=""; tMsg("");
+  $("#tTitle").textContent="Tournament"; $("#tCode").textContent=code; $("#tSub").textContent=""; $("#tBody").innerHTML=""; $("#tBody")._h=null; tMsg("");
   $("#tourModal").classList.remove("hidden");
-  tLoad(); tTimer=setInterval(tLoad,3000);
+  tLoad(); tTimer=setInterval(()=>{ if(!document.hidden) tLoad(); },4000);
 }
 function closeTournament(){ clearInterval(tTimer); tTimer=null; tView=null; $("#tourModal").classList.add("hidden"); }
 $("#tClose").onclick=closeTournament;
@@ -2583,7 +2592,7 @@ function tDraw(t,pl,ms,games){
     }
     h+=`</div><p class="muted small" style="margin:8px 0 0">Tournament games are unrated. A drawn match is replayed with colours swapped (after 3 draws the higher seed advances). If your opponent is idle for 10 minutes on their move, you can claim the win.</p>`;
   }
-  $("#tBody").innerHTML=h;
+  setHTML($("#tBody"),h);
 }
 
 function tMatchCard(m,r,seeds,games){
