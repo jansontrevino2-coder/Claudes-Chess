@@ -1130,7 +1130,7 @@ grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) t
         <div class="card" style="margin-bottom:14px">
           <b>Play the computer</b>
           <div class="row" style="margin-top:10px">
-            <select id="botLevel"><option value="easy">Easy</option><option value="medium" selected>Medium</option><option value="hard">Hard</option></select>
+            <select id="botLevel" aria-label="Opponent"></select>
             <select id="botColor"><option value="w">I play White</option><option value="b">I play Black</option><option value="random">Random color</option></select>
             <button id="botStart" class="primary">Start</button>
           </div>
@@ -1587,12 +1587,22 @@ function botNeg(s,d,alpha,beta,ply,c){
   }
   return alpha;
 }
-const BOT_LEVELS={easy:{depth:1,noise:220,ms:300},medium:{depth:3,noise:12,ms:900},hard:{depth:8,noise:0,ms:2200}};
+const BOT_LEVELS={
+  pip:{name:"Pip",icon:"🐣",elo:250,depth:1,noise:500,ms:300,blunder:0.6},
+  biscuit:{name:"Biscuit",icon:"🐶",elo:500,depth:1,noise:350,ms:300,blunder:0.3},
+  nina:{name:"Nina",icon:"🐱",elo:750,depth:1,noise:220,ms:300,blunder:0.08},
+  otto:{name:"Otto",icon:"🐢",elo:1000,depth:2,noise:90,ms:600,blunder:0.04},
+  vera:{name:"Vera",icon:"🦊",elo:1200,depth:3,noise:35,ms:900,blunder:0},
+  boris:{name:"Boris",icon:"🐻",elo:1400,depth:3,noise:10,ms:900,blunder:0},
+  sage:{name:"Sage",icon:"🦉",elo:1600,depth:4,noise:0,ms:1400,blunder:0},
+  drake:{name:"Drake",icon:"🐲",elo:1800,depth:8,noise:0,ms:2500,blunder:0}
+};
 function botChoose(s,keys,level){
-  const cfg=BOT_LEVELS[level]||BOT_LEVELS.medium;
+  const cfg=BOT_LEVELS[level]||BOT_LEVELS.otto;
   let order=botOrder(s,legal(s));
   if(!order.length) return null;
   if(order.length===1) return order[0];
+  if(Math.random()<cfg.blunder) return order[Math.floor(Math.random()*order.length)];
   const c={n:0,end:Date.now()+cfg.ms,stop:false};
   let scored=null;
   for(let d=1;d<=cfg.depth;d++){
@@ -2037,8 +2047,9 @@ $("#joinBtn").onclick=()=>{
 };
 $("#joinCode").addEventListener("keydown",e=>{ if(e.key==="Enter") $("#joinBtn").click(); });
 $("#localBtn").onclick=()=>openLocal();
+$("#botLevel").innerHTML=Object.entries(BOT_LEVELS).map(([k,b])=>`<option value="${k}" ${k==="otto"?"selected":""}>${b.icon} ${b.name} (${b.elo})</option>`).join("");
 $("#botStart").onclick=()=>openBot($("#botLevel").value,$("#botColor").value);
-$("#auBot").onclick=()=>openBot("medium","w");
+$("#auBot").onclick=()=>openBot($("#botLevel").value,"w");
 $("#localBtn2").onclick=()=>openLocal();
 
 /* ---------- game state ---------- */
@@ -2352,7 +2363,7 @@ function render(){
       if(c===G.role){ const nm=myProf?myProf.username:"You"; who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)}${myProf?" (you)":""}</div><div class="sub">${colorName}</div></div>`; }
       else who=`${avatarHTML("emoji:🎓|#566573","Coach",34)}<div><div class="name">Coach</div><div class="sub">${colorName}</div></div>`;
     } else if(G.mode==="bot"){
-      if(c===G.bot.color) who=`${avatarHTML("emoji:🤖|#566573","Computer",34)}<div><div class="name">Computer</div><div class="sub">${colorName} · ${({easy:"Easy",medium:"Medium",hard:"Hard"})[G.bot.level]}</div></div>`;
+      if(c===G.bot.color) who=`${avatarHTML("emoji:"+BOT_LEVELS[G.bot.level].icon+"|#566573",BOT_LEVELS[G.bot.level].name,34)}<div><div class="name">${BOT_LEVELS[G.bot.level].name}</div><div class="sub">${colorName} · ELO ${BOT_LEVELS[G.bot.level].elo}</div></div>`;
       else{ const nm=myProf?myProf.username:"You"; who=`${avatarHTML(myProf&&myProf.avatar,nm,34)}<div><div class="name">${esc(nm)} (you)</div><div class="sub">${colorName}</div></div>`; }
     } else if(G.mode==="local"){
       who=`${avatarHTML(null,colorName,34)}<div><div class="name">${colorName}</div></div>`;
@@ -2393,7 +2404,7 @@ function render(){
   } else text=(G.state.turn==="w"?"White":"Black")+" to move";
   if(viewing) text="Viewing move "+G.viewPly+" of "+G.hist.length+" (→ to return)";
   st.textContent=text;
-  let metaTxt=G.mode==="bot"?"Vs computer ("+G.bot.level+") — no ELO or coins":G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
+  let metaTxt=G.mode==="bot"?"Vs "+BOT_LEVELS[G.bot.level].name+" — no ELO or coins":G.mode==="local"?"Local game":(G.row.rated?"Rated game — affects ELO":"Casual game — no ELO change");
   if(G.mode==="online"&&G.role==="s") metaTxt=(G.row.tournament_id?"Tournament match":G.row.rated?"Rated game":"Casual game")+" — you're spectating";
   else if(G.mode==="online"&&G.row.tournament_id) metaTxt="Tournament match — winner advances"+(G.over&&G.over.result==="1/2-1/2"?" · draw: replay with swapped colours (see the bracket)":"");
   $("#leaveBtn").textContent=G.mode==="online"&&G.row.tournament_id?"Back to bracket":"Leave";
