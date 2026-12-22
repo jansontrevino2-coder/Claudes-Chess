@@ -964,7 +964,77 @@ revoke all on function public.claim_daily() from public, anon;
 grant execute on function public.daily_info()  to authenticated;
 grant execute on function public.claim_daily() to authenticated;
 revoke all on function public.touch_me(), public.cleanup_guests() from public, anon;
-grant execute on function public.touch_me(), public.cleanup_guests() to authenticated;</pre>
+grant execute on function public.touch_me(), public.cleanup_guests() to authenticated;
+
+-- ---------- win streaks, emotes, gifting ----------
+alter table public.profiles add column if not exists win_streak int not null default 0;
+alter table public.profiles add column if not exists best_streak int not null default 0;
+alter table public.profiles add column if not exists owned_emotes text[] not null default '{}';
+
+-- counts streaks when a game pays out; rated wins in a row add 5 coins per streak step (max 25)
+create or replace function public.apply_streak() returns trigger
+language plpgsql security definer set search_path = public as $$
+declare w text; l text; n int;
+begin
+  if new.ply >= 4 then
+    if new.result = '1-0' then w := new.white; l := new.black;
+    elsif new.result = '0-1' then w := new.black; l := new.white; end if;
+    if w is not null then
+      update public.profiles set win_streak = win_streak + 1, best_streak = greatest(best_streak, win_streak + 1)
+        where id = w::uuid returning win_streak into n;
+      if new.rated and n >= 2 then update public.profiles set coins = coins + least(n - 1, 5) * 5 where id = w::uuid; end if;
+      update public.profiles set win_streak = 0 where id = l::uuid;
+    else
+      update public.profiles set win_streak = 0 where id::text in (new.white, new.black);
+    end if;
+  end if;
+  return new;
+end $$;
+drop trigger if exists games_streak on public.games;
+create trigger games_streak after update on public.games for each row
+  when (new.coins_applied and not old.coins_applied) execute function public.apply_streak();
+
+create or replace function public.buy_emote(eid text) returns void
+language plpgsql security definer set search_path = public as $$
+declare price int := case eid when 'laugh' then 50 when 'cool' then 75 when 'cry' then 75 when 'fire' then 100 when 'mind' then 150 when 'crown' then 250 end;
+begin
+  if price is null then raise exception 'unknown emote'; end if;
+  update public.profiles set coins = coins - price, owned_emotes = array_append(owned_emotes, eid)
+    where id = auth.uid() and coins >= price and not (eid = any(owned_emotes));
+  if not found then raise exception 'not enough coins, or you already own it'; end if;
+end $$;
+
+create table if not exists public.gifts (
+  id bigint generated always as identity primary key,
+  sender uuid not null references auth.users(id) on delete cascade,
+  recipient uuid not null references auth.users(id) on delete cascade,
+  skin text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.gifts enable row level security;
+drop policy if exists gifts_select on public.gifts;
+create policy gifts_select on public.gifts for select to authenticated using (auth.uid() in (sender, recipient));
+revoke insert, update, delete on public.gifts from anon, authenticated;
+
+create or replace function public.gift_skin(sid text, friend uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare uid uuid := auth.uid(); price int := public.skin_price(sid); has text[];
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  if price is null or price = 0 then raise exception 'that skin cannot be gifted'; end if;
+  if not exists (select 1 from public.friendships where status = 'accepted'
+      and ((requester = uid and addressee = friend) or (addressee = uid and requester = friend))) then
+    raise exception 'you can only gift friends'; end if;
+  select owned_skins into has from public.profiles where id = friend for update;
+  if sid = any(has) then raise exception 'your friend already owns that skin'; end if;
+  update public.profiles set coins = coins - price where id = uid and coins >= price;
+  if not found then raise exception 'not enough coins'; end if;
+  update public.profiles set owned_skins = array_append(owned_skins, sid) where id = friend;
+  insert into public.gifts(sender, recipient, skin) values (uid, friend, sid);
+end $$;
+revoke all on function public.buy_emote(text), public.gift_skin(text, uuid), public.apply_streak() from public, anon;
+grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) to authenticated;
+</pre>
     <div class="row">
       <button id="copySql">Copy SQL</button>
     </div>
@@ -2678,6 +2748,21 @@ const LESSONS=[
   {fen:"rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",text:"<b>1. Control the centre.</b> Pawns on e4 or d4 claim the middle squares and free your bishops and queen. Play one of them.",ok:["e2e4","d2d4"],hint:"Move the pawn in front of your king or queen two squares.",win:"A strong start."},
   {fen:"rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",text:"<b>2. Develop your pieces.</b> Bring knights and bishops out early instead of moving the same piece twice. Develop a knight.",ok:["g1f3","b1c3"],hint:"Knights belong on f3 and c3.",win:"Knights toward the centre."},
   {fen:"r1bqkb1r/pppp1ppp/2n2n2/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 4 4",text:"<b>3. Castle early.</b> It safeguards your king and brings a rook into play. The squares between king and rook are clear, so <b>castle kingside</b>.",ok:["e1g1"],hint:"Move the king two squares toward the h1 rook.",win:"The king is safe and the rook is active. That's the Italian Game, one of the oldest openings."}
+ ]},
+ {id:"fork",title:"The fork",sub:"Attack two pieces at once",steps:[
+  {fen:"r3k3/8/8/3N4/8/8/8/4K3 w - - 0 1",text:"<b>A fork</b> attacks two pieces at once. Check the king and hit the rook with your knight.",ok:["d5c7"],hint:"Look at c7.",win:"The king must move, so the rook is yours."}
+ ]},
+ {id:"pin",title:"The pin",sub:"Freeze a piece in place",steps:[
+  {fen:"4k3/8/4q3/8/8/8/3K4/7R w - - 0 1",text:"<b>A pinned</b> piece can't move without exposing something bigger. Pin the queen to its king.",ok:["h1e1"],hint:"Put your rook on the same file, next to your king.",win:"The queen is stuck in front of its king."}
+ ]},
+ {id:"skewer",title:"The skewer",sub:"Hit the big piece, win the one behind",steps:[
+  {fen:"4q3/8/8/4k3/8/8/8/R5K1 w - - 0 1",text:"<b>A skewer</b> is a pin in reverse: the king moves away and you take what was behind it. Skewer the king and queen.",ok:["a1e1"],hint:"Check along the e-file.",win:"When the king steps aside, the queen falls."}
+ ]},
+ {id:"backrank",title:"Back-rank mate",sub:"Trap the king behind its pawns",steps:[
+  {fen:"6k1/5ppp/8/8/8/8/8/3R2K1 w - - 0 1",text:"The black king is boxed in by its own pawns. <b>Checkmate in one.</b>",ok:"mate",hint:"Go to the 8th rank.",win:"Back-rank mate!"}
+ ]},
+ {id:"qmate",title:"Queen checkmate",sub:"Finish with king and queen",steps:[
+  {fen:"7k/8/5K2/8/8/8/6Q1/8 w - - 0 1",text:"Your king can protect your queen right next to the enemy king. <b>Checkmate in one.</b>",ok:"mate",hint:"Try g7.",win:"The king can't capture a protected queen."}
  ]}
 ];
 /* /LESSONS-DATA */
@@ -2827,6 +2912,93 @@ function applyGuestUI(){
 $("#guestUpgrade").onclick=async()=>{ await sb.auth.signOut(); setAuthMode(true); };
 async function guestKeepAlive(){ if(me){ try{ await sb.rpc("touch_me"); await sb.rpc("cleanup_guests"); }catch(e){} } }
 setInterval(guestKeepAlive,15*60*1000);
+
+/* ---------- streaks, emotes, gifting ---------- */
+const EMOTES=[["gg","🤝",0],["nice","👍",0],["laugh","😂",50],["cool","😎",75],["cry","😭",75],["fire","🔥",100],["mind","🤯",150],["crown","👑",250]];
+const hasEmote=e=>!e[2]||!!(myProf&&(myProf.owned_emotes||[]).includes(e[0]));
+let emoteCh=null, lastEmote=0;
+$("#skinGrid").insertAdjacentHTML("beforebegin",'<label class="small">Gift a skin to <select id="giftTo"></select></label>');
+$("#skinGrid").insertAdjacentHTML("afterend",'<h4>Emotes</h4><div id="emoteShop" class="row"></div>');
+$("#flipBtn").parentElement.insertAdjacentHTML("beforebegin",'<div id="emoteBar" class="row"></div>');
+const _drawShop=drawShop;
+drawShop=function(){
+  _drawShop(); if(!myProf) return;
+  const sel=$("#giftTo"), cur=sel.value;
+  sel.innerHTML='<option value="">Myself</option>'+S.friends.map(x=>`<option value="${x.p.id}">${esc(x.p.username)}</option>`).join("");
+  sel.value=cur; if(sel.selectedIndex<0) sel.value="";
+  if(sel.value) document.querySelectorAll("#skinGrid .skincard").forEach((card,i)=>{
+    const id=card.querySelector("[data-skin]").dataset.skin, price=SKIN_PRICE[id];
+    card.querySelector(".btnrow").innerHTML=price?`<button class="primary sm" data-act="gift" data-id="${id}" ${myProf.coins<price?"disabled":""}>Gift · ${price} coins</button>`:'<span class="small muted">Not giftable</span>';
+  });
+  $("#emoteShop").innerHTML=EMOTES.filter(e=>e[2]).map(e=>`<button class="sm" data-emote="${e[0]}" ${hasEmote(e)||myProf.coins<e[2]?"disabled":""}>${e[1]} ${hasEmote(e)?"Owned":e[2]+" coins"}</button>`).join("");
+};
+$("#giftTo").onchange=()=>drawShop();
+const _shopAct=shopAct;
+shopAct=async function(act,id){
+  if(act!=="gift") return _shopAct(act,id);
+  const to=$("#giftTo"), name=to.selectedOptions[0].text;
+  setMsg($("#shopMsg"),"Sending…","muted");
+  const {error}=await sb.rpc("gift_skin",{sid:id,friend:to.value});
+  await refreshMe(); drawShop();
+  setMsg($("#shopMsg"),error?error.message:"Gift sent to "+name+"!",error?"err":"ok");
+};
+$("#emoteShop").onclick=async e=>{
+  const b=e.target.closest("button[data-emote]"); if(!b) return;
+  b.disabled=true;
+  const {error}=await sb.rpc("buy_emote",{eid:b.dataset.emote});
+  await refreshMe(); drawShop(); if(G) render();
+  setMsg($("#shopMsg"),error?error.message:"Emote unlocked!",error?"err":"ok");
+};
+const _openShop=openShop;
+openShop=function(){ _openShop(); if(sb&&me&&!isGuest()) loadSocial().then(drawShop); };
+$("#skinBtn").onclick=openShop; $("#skinBtn2").onclick=openShop;
+function popEmote(color,id){
+  const e=EMOTES.find(x=>x[0]===id); if(!e||!G) return;
+  const bottom=(color==="w")!==!!G.flipped, r=$(bottom?"#botPlayer":"#topPlayer").getBoundingClientRect();
+  const d=document.createElement("div"); d.textContent=e[1];
+  d.style.cssText=`position:fixed;left:${r.right-60}px;top:${r.top-8}px;font-size:40px;z-index:50;pointer-events:none`;
+  document.body.appendChild(d); setTimeout(()=>d.remove(),2500);
+}
+const _render=render;
+render=function(){
+  _render();
+  const on=G&&G.mode==="online"&&G.role!=="s";
+  $("#emoteBar").classList.toggle("hidden",!on);
+  if(on) setHTML($("#emoteBar"),EMOTES.filter(hasEmote).map(e=>`<button class="sm" data-e="${e[0]}" aria-label="${e[0]} emote">${e[1]}</button>`).join(""));
+};
+$("#emoteBar").onclick=e=>{
+  const b=e.target.closest("button[data-e]");
+  if(!b||!emoteCh||Date.now()-lastEmote<2000) return;
+  lastEmote=Date.now();
+  emoteCh.send({type:"broadcast",event:"emote",payload:{c:G.role,e:b.dataset.e}});
+  popEmote(G.role,b.dataset.e);
+};
+const _teardown=teardown;
+teardown=function(){ _teardown(); if(emoteCh&&sb) sb.removeChannel(emoteCh); emoteCh=null; };
+const _subscribe=subscribe;
+subscribe=function(id){ _subscribe(id); emoteCh=sb.channel("emote-"+id).on("broadcast",{event:"emote"},m=>popEmote(m.payload.c,m.payload.e)).subscribe(); };
+const _renderTopbar=renderTopbar;
+renderTopbar=function(){
+  _renderTopbar(); if(!me||!myProf) return;
+  const u=$("#tbUser"); u.title=`Win streak ${myProf.win_streak||0}, best ${myProf.best_streak||0}`;
+  if(myProf.win_streak) u.insertAdjacentHTML("beforeend",`<span class="coinpill">🔥 ${myProf.win_streak}</span>`);
+  checkGifts();
+};
+let giftBusy=false;
+async function checkGifts(){
+  if(giftBusy) return; giftBusy=true;
+  const key="cu_gift_"+me, seen=+localStorage.getItem(key)||0;
+  const {data}=await sb.from("gifts").select("id,sender,skin").eq("recipient",me).gt("id",seen).order("id").limit(1);
+  const g=data&&data[0];
+  if(g){
+    localStorage.setItem(key,g.id); await loadProfiles([g.sender]);
+    const d=document.createElement("button"); d.className="primary";
+    d.textContent=`🎁 ${(profCache.get(g.sender)||{}).username||"A friend"} gave you the ${(SKINS.find(s=>s.id===g.skin)||{}).name||g.skin} skin`;
+    d.style.cssText="position:fixed;left:12px;right:12px;bottom:16px;z-index:60";
+    d.onclick=()=>{ d.remove(); openShop(); }; document.body.appendChild(d);
+  }
+  giftBusy=false;
+}
 
 /* ---------- boot ---------- */
 (async function boot(){
