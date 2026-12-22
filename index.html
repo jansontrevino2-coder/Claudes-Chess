@@ -2952,12 +2952,34 @@ $("#emoteShop").onclick=async e=>{
 const _openShop=openShop;
 openShop=function(){ _openShop(); if(sb&&me&&!isGuest()) loadSocial().then(drawShop); };
 $("#skinBtn").onclick=openShop; $("#skinBtn2").onclick=openShop;
+const t=(x,y,s=1,r=0)=>`translate(${x}px,${y}px) scale(${s}) rotate(${r}deg)`;
+const REACT={ // keyframes for the big emoji, then the bits that burst out of it
+  gg:[[t(0,0,.2),t(0,0,1.3,-20),t(0,0,1,20),t(0,0,1.1,-15),t(0,0)],"✨"],
+  nice:[[t(0,30,.3),t(0,-20,1.4,-25),t(0,0,1,10),t(0,0)],"⭐"],
+  laugh:[[t(0,0,.3),t(0,-18,1.2,-18),t(0,0,1.2,18),t(0,-18,1.2,-18),t(0,0,1.2,18),t(0,0)],"😂"],
+  cool:[[t(140,0,1,90),t(-12,0,1.2,-10),t(0,0)],"✨"],
+  cry:[[t(0,-20),t(-8,0),t(8,4),t(-8,8),t(0,12,.9)],"💧"],
+  fire:[[t(0,20,.3),t(0,-6,1.6),t(0,0,1.2),t(0,-6,1.5),t(0,0)],"🔥"],
+  mind:[[t(0,0,.5),t(-4,0),t(4,0,1.1),t(-5,0,1.3),t(0,0,1.9),t(0,0)],"💥"],
+  crown:[[t(0,-120,1.4,-30),t(0,8,1.1),t(0,-14,1.2),t(0,0)],"👑"]
+};
 function popEmote(color,id){
   const e=EMOTES.find(x=>x[0]===id); if(!e||!G) return;
   const bottom=(color==="w")!==!!G.flipped, r=$(bottom?"#botPlayer":"#topPlayer").getBoundingClientRect();
-  const d=document.createElement("div"); d.textContent=e[1];
-  d.style.cssText=`position:fixed;left:${r.right-60}px;top:${r.top-8}px;font-size:40px;z-index:50;pointer-events:none`;
-  document.body.appendChild(d); setTimeout(()=>d.remove(),2500);
+  const make=(text,size)=>{ const d=document.createElement("div"); d.textContent=text;
+    d.style.cssText=`position:fixed;left:${r.right-80}px;top:${r.top-16}px;font-size:${size}px;line-height:1;z-index:50;pointer-events:none`;
+    document.body.appendChild(d); setTimeout(()=>d.remove(),2500); return d; };
+  const big=make(e[1],52);
+  if(matchMedia("(prefers-reduced-motion:reduce)").matches) return;
+  const [frames,bit]=REACT[id];
+  big.animate(frames.map(f=>({transform:f})),{duration:1100,easing:"ease-out",fill:"forwards"});
+  big.animate([{opacity:1},{opacity:1,offset:.8},{opacity:0}],{duration:2500,fill:"forwards"});
+  for(let n=0;n<10;n++){
+    const a=n/10*Math.PI*2, far=50+Math.random()*40, x=Math.cos(a)*far, y=Math.sin(a)*far;
+    const end=id==="cry"?t(x/2,90+Math.random()*50):id==="fire"?t(x/2,-90-Math.random()*50):t(x,y,1,x*3);
+    make(bit,20).animate([{transform:t(10,10,.2),opacity:0},{opacity:1,offset:.2},{transform:end,opacity:0}],
+      {duration:1200,delay:200+Math.random()*300,easing:"ease-out",fill:"both"});
+  }
 }
 const _render=render;
 render=function(){
