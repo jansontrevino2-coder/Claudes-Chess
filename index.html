@@ -1245,6 +1245,11 @@ grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) t
     <div class="shophead"><h3 style="margin:0">Skin shop</h3><span class="coinpill" id="shopCoins"></span></div>
     <p class="muted small" style="margin:6px 0 0">Win coins by finishing games (rated games pay the most). Your equipped skin is what everyone sees on your pieces.</p>
     <div id="skinGrid" class="skingrid"></div>
+    <div id="gemShop" class="hidden">
+      <h4>Swap gems for coins · <span id="gemCount"></span></h4>
+      <div id="gemPacks" class="row"></div>
+      <p class="muted small" style="margin:6px 0 0">Earn 1 gem for each rated win and 5 on every 7th day of your daily streak.</p>
+    </div>
     <div id="shopMsg" class="small" style="margin-top:10px"></div>
     <div class="row" style="margin-top:8px"><button id="skinClose">Close</button></div>
   </div>
@@ -1851,7 +1856,7 @@ function renderTopbar(){
   if(!me||!myProf){ t.classList.add("hidden"); return; }
   t.classList.remove("hidden");
   $("#tbUser").innerHTML=avatarHTML(myProf.avatar,myProf.username,38)+
-    `<div><b>${esc(myProf.username)}</b>${isGuest()?' <span class="small muted">(guest)</span>':''}<div class="small muted">ELO ${myProf.elo} · 🪙 ${myProf.coins} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
+    `<div><b>${esc(myProf.username)}</b>${isGuest()?' <span class="small muted">(guest)</span>':''}<div class="small muted">ELO ${myProf.elo} · 🪙 ${myProf.coins}${myProf.gems!=null?" · 💎 "+myProf.gems:""} · ${myProf.wins}W ${myProf.losses}L ${myProf.draws}D</div></div>`;
 }
 
 /* ---------- profile editor ---------- */
@@ -2542,7 +2547,7 @@ function drawDaily(){
   if(!dly.ready){ b.classList.add("hidden"); return; }
   b.classList.remove("hidden");
   const s=dly.streak, filled=dly.claimed?((s-1)%7)+1:(s%7), now=dly.claimed?-1:filled;
-  $("#dailyDays").innerHTML=DAILY.map((c,i)=>`<div class="dd ${i<filled?"got":""} ${i===now?"now":""} ${i===6?"big":""}">Day ${i+1}<b>${i<filled?"✓":"+"+c}</b>${i<filled?"+"+c:""}</div>`).join("");
+  $("#dailyDays").innerHTML=DAILY.map((c,i)=>`<div class="dd ${i<filled?"got":""} ${i===now?"now":""} ${i===6?"big":""}">Day ${i+1}<b>${i<filled?"✓":"+"+c}</b>${i<filled?"+"+c:""}${i===6&&myProf&&myProf.gems!=null?"<br>+5💎":""}</div>`).join("");
   $("#dailyBtn").disabled=dly.claimed;
   $("#dailyBtn").textContent=dly.claimed?"Claimed ✓":"Claim +"+DAILY[filled%7];
   $("#dailySub").textContent=dly.claimed?`Streak: ${s} day${s===1?"":"s"}. Come back tomorrow for +${DAILY[s%7]} coins.`:(s?`Streak: ${s} day${s===1?"":"s"} — claim today to keep it going!`:"Claim every day to build a streak.");
@@ -3032,6 +3037,27 @@ async function checkGifts(){
   }
   giftBusy=false;
 }
+
+/* ---------- gems ---------- */
+// display only; buy_coins_with_gems on the server holds the real rates
+const GEM_PACKS=[["small",5,100],["medium",20,450],["large",50,1200]];
+const _drawShopGems=drawShop;
+drawShop=function(){
+  _drawShopGems();
+  const on=!!myProf&&myProf.gems!=null;        // hidden until gems.sql has been run
+  $("#gemShop").classList.toggle("hidden",!on);
+  if(!on) return;
+  $("#gemCount").textContent="💎 "+myProf.gems;
+  setHTML($("#gemPacks"),GEM_PACKS.map(([id,g,c])=>`<button data-pack="${id}" ${myProf.gems<g?"disabled":""}>💎 ${g} → 🪙 ${c}</button>`).join(""));
+};
+let swapping=false;
+$("#gemPacks").onclick=async e=>{
+  const b=e.target.closest("button[data-pack]"); if(!b||b.disabled||swapping) return;
+  swapping=true; setMsg($("#shopMsg"),"Swapping…","muted");
+  const {error}=await sb.rpc("buy_coins_with_gems",{pack:b.dataset.pack});
+  await refreshMe(); drawShop(); swapping=false;
+  setMsg($("#shopMsg"),error?error.message:"Coins added!",error?"err":"ok");
+};
 
 /* ---------- boot ---------- */
 (async function boot(){
