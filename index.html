@@ -1245,6 +1245,11 @@ grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) t
     <div class="shophead"><h3 style="margin:0">Skin shop</h3><span class="coinpill" id="shopCoins"></span></div>
     <p class="muted small" style="margin:6px 0 0">Win coins by finishing games (rated games pay the most). Your equipped skin is what everyone sees on your pieces.</p>
     <div id="skinGrid" class="skingrid"></div>
+    <div id="coinShop" class="hidden">
+      <h4>Buy coins</h4>
+      <div id="coinPacks" class="row"></div>
+      <p class="muted small" style="margin:6px 0 0">Real money, one-time payment, processed securely by Stripe. Under 18? Ask a parent before buying.</p>
+    </div>
     <div id="shopMsg" class="small" style="margin-top:10px"></div>
     <div class="row" style="margin-top:8px"><button id="skinClose">Close</button></div>
   </div>
@@ -1904,7 +1909,9 @@ function stopPresence(){ if(presence&&sb){ sb.removeChannel(presence); } presenc
 /* ---------- lobby ---------- */
 function route(){
   const qs=new URLSearchParams(location.search), code=qs.get("game"), tc=qs.get("tournament");
-  if(code) openOnline(code.toUpperCase());
+  const paid=qs.get("purchase");
+  if(paid) afterCheckout(paid);
+  else if(code) openOnline(code.toUpperCase());
   else if(tc){ goLobby(); history.replaceState(null,"",location.pathname); openTournament(tc.toUpperCase()); }
   else goLobby();
 }
@@ -3031,6 +3038,47 @@ async function checkGifts(){
     d.onclick=()=>{ d.remove(); openShop(); }; document.body.appendChild(d);
   }
   giftBusy=false;
+}
+
+/* ---------- coin packs (real money) ---------- */
+// display only; the create-checkout function holds the real prices
+const COIN_PACKS=[["small",500,"$1.99"],["medium",1400,"$4.99"],["large",3200,"$9.99"]];
+let paymentsReady=null, buying=false;
+async function drawCoinShop(){
+  if(paymentsReady!==true){ const {error}=await sb.from("coin_purchases").select("session_id").limit(1); paymentsReady=!error; }
+  const show_=paymentsReady&&!!myProf&&!isGuest();
+  $("#coinShop").classList.toggle("hidden",!show_);
+  if(show_) setHTML($("#coinPacks"),COIN_PACKS.map(([id,coins,price])=>`<button data-pack="${id}">🪙 ${coins} · <b>${price}</b></button>`).join(""));
+}
+$("#coinPacks").onclick=async e=>{
+  const b=e.target.closest("button[data-pack]"); if(!b||buying) return;
+  buying=true; setMsg($("#shopMsg"),"Opening secure checkout…","muted");
+  const {data,error}=await sb.functions.invoke("create-checkout",{body:{pack:b.dataset.pack}});
+  if(error||!data||!data.url){
+    let why="Couldn't start checkout. Try again.";
+    try{ why=(await error.context.json()).error||why; }catch(x){}
+    setMsg($("#shopMsg"),why,"err"); buying=false; return;
+  }
+  location.assign(data.url);
+};
+window.addEventListener("pageshow",()=>{ buying=false; });
+const _openShopCoins=openShop;
+openShop=function(){ _openShopCoins(); if(sb&&me) drawCoinShop(); };
+$("#skinBtn").onclick=openShop; $("#skinBtn2").onclick=openShop;
+
+// back from Stripe: the coins arrive via the webhook, usually within a few seconds
+async function afterCheckout(result){
+  history.replaceState(null,"",location.pathname);
+  goLobby(); openShop();
+  if(result!=="success"){ setMsg($("#shopMsg"),"Checkout cancelled. You weren't charged.","muted"); return; }
+  setMsg($("#shopMsg"),"Payment received. Adding your coins…","muted");
+  const since=new Date(Date.now()-15*60*1000).toISOString();
+  for(let i=0;i<15;i++){
+    const {data}=await sb.from("coin_purchases").select("coins").gte("created_at",since).order("created_at",{ascending:false}).limit(1);
+    if(data&&data[0]){ await refreshMe(); drawShop(); setMsg($("#shopMsg"),"+"+data[0].coins+" coins added. Thank you!","ok"); return; }
+    await new Promise(r=>setTimeout(r,2000));
+  }
+  setMsg($("#shopMsg"),"Your coins are taking longer than usual. They'll appear once the payment is confirmed; there's no need to buy again.","muted");
 }
 
 /* ---------- boot ---------- */
