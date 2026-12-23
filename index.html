@@ -1086,6 +1086,7 @@ grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) t
       <button data-pane="play" class="on">Play</button>
       <button data-pane="tour">Tournaments</button>
       <button data-pane="social">Friends &amp; ranking</button>
+      <button data-pane="clans">Clans</button>
       <button data-pane="learn">Learn</button>
       <button data-pane="rewards">Rewards<span id="rwDot" class="dot hidden"></span></button>
     </nav>
@@ -1177,6 +1178,23 @@ grant execute on function public.buy_emote(text), public.gift_skin(text, uuid) t
           <b>🏆 Top players</b>
           <div id="board10" style="margin-top:8px"></div>
         </div>
+        </div>
+      </div>
+    </section>
+    <section class="pane hidden" id="pane-clans">
+      <div class="lgrid">
+        <div class="card">
+          <div id="clanMine"></div>
+          <div id="clanForm" class="hidden">
+            <b>Start a clan</b>
+            <div class="row" style="margin-top:10px"><input id="clanName" class="wide" placeholder="Clan name" maxlength="24"><input id="clanTag" placeholder="TAG" maxlength="5" style="width:90px;text-transform:uppercase"><button id="clanCreate" class="primary">Create clan</button></div>
+          </div>
+          <div id="clanMsg" class="small" style="margin-top:6px"></div>
+        </div>
+        <div class="card">
+          <b>Top clans</b> <span class="small muted">by average ELO</span>
+          <input id="clanSearch" class="wide" placeholder="Search name or tag" maxlength="24" style="margin-top:8px">
+          <div id="clanList"></div>
         </div>
       </div>
     </section>
@@ -1925,6 +1943,7 @@ function lobbyPoll(){
   if(tab==="tour"||t%6===0) loadMyTournaments();
   if(tab==="social"?t%3===0:t%12===0) loadBoard();
   if(t%5===0) refreshMe();
+  if(tab==="clans"&&t%3===0) loadClans();
 }
 document.addEventListener("visibilitychange",()=>{ if(!document.hidden&&me&&lobbyVisible()){ loadSocial(); loadMyTournaments(); } });
 
@@ -2565,10 +2584,11 @@ $("#dailyBtn").onclick=async()=>{
 
 /* ---------- lobby tabs ---------- */
 function lobbyTab(n){
-  if(!["play","tour","social","learn","rewards"].includes(n)) n="play";
+  if(!["play","tour","social","clans","learn","rewards"].includes(n)) n="play";
   document.querySelectorAll("#lobbyTabs button").forEach(b=>b.classList.toggle("on",b.dataset.pane===n));
   document.querySelectorAll("#lobby .pane").forEach(x=>x.classList.toggle("hidden",x.id!=="pane-"+n));
   try{ localStorage.setItem("cu_tab",n); }catch(e){}
+  if(n==="clans") loadClans();
 }
 document.querySelectorAll("#lobbyTabs button").forEach(b=>b.onclick=()=>lobbyTab(b.dataset.pane));
 function rewardsDot(){ $("#rwDot").classList.toggle("hidden",!(dly.ready&&!dly.claimed)); }
@@ -3058,6 +3078,53 @@ $("#gemPacks").onclick=async e=>{
   await refreshMe(); drawShop(); swapping=false;
   setMsg($("#shopMsg"),error?error.message:"Coins added!",error?"err":"ok");
 };
+
+/* ---------- clans ---------- */
+const clanMsg=(t,c="muted")=>setMsg($("#clanMsg"),t,c);
+let clanSeq=0;
+async function loadClans(){
+  if(!me||!sb) return;
+  const seq=++clanSeq;
+  const [board,own]=await Promise.all([
+    sb.rpc("clan_board",{q:$("#clanSearch").value.trim()}),
+    sb.from("clan_members").select("clan_id").eq("user_id",me).maybeSingle()]);
+  if(seq!==clanSeq) return;
+  if(board.error||own.error){ clanMsg("Clans couldn't load. If this is new, run clans.sql in Supabase.","err"); return; }
+  const cid=own.data&&own.data.clan_id;
+  let h="";
+  if(cid){
+    const [c,m]=await Promise.all([
+      sb.from("clans").select("name,tag").eq("id",cid).maybeSingle(),
+      sb.from("clan_members").select("user_id").eq("clan_id",cid).order("joined_at")]);
+    if(seq!==clanSeq||!c.data||!m.data) return;
+    const ids=m.data.map(x=>x.user_id), leader=ids[0];
+    await fetchProfiles(ids);
+    if(seq!==clanSeq) return;
+    h=`<b>[${esc(c.data.tag)}] ${esc(c.data.name)}</b><div class="small muted">${ids.length} of 50 members</div>`+
+      ids.map(i=>profCache.get(i)).filter(Boolean).sort((a,b)=>b.elo-a.elo).map(p=>`<div class="frow">${avatarHTML(p.avatar,p.username,32)}<div class="fmain"><b>${esc(p.username)}</b><div class="small muted">ELO ${p.elo}${p.id===leader?" · leader":""}${online.has(p.id)?" · online":""}</div></div><div class="fbtns">${p.id===me?"":`<button class="primary sm" data-act="challenge" data-uid="${p.id}">Challenge</button>`}${me===leader&&p.id!==me?`<button class="sm" data-act="kick" data-uid="${p.id}">Remove</button>`:""}</div></div>`).join("")+
+      `<div class="row" style="margin-top:10px"><button class="danger sm" data-act="leave">Leave clan</button></div>`;
+  } else if(isGuest()) h=`<div class="muted small">Create an account to start or join a clan.</div>`;
+  setHTML($("#clanMine"),h);
+  $("#clanForm").classList.toggle("hidden",!!cid||isGuest());
+  setHTML($("#clanList"),(board.data||[]).map(c=>`<div class="frow"><div class="fmain"><b>[${esc(c.tag)}] ${esc(c.name)}</b><div class="small muted">${c.members} of 50 · average ELO ${c.elo}</div></div><div class="fbtns">${c.id===cid?`<span class="small muted">Your clan</span>`:!cid&&!isGuest()&&c.members<50?`<button class="primary sm" data-act="join" data-id="${c.id}">Join</button>`:""}</div></div>`).join("")||`<div class="muted small" style="margin-top:8px">No clans found.</div>`);
+}
+async function clanRpc(fn,args){
+  clanMsg("");
+  const {error}=await sb.rpc(fn,args);
+  if(error) clanMsg(error.message,"err");
+  await loadClans();
+  return !error;
+}
+$("#pane-clans").addEventListener("click",async e=>{
+  const b=e.target.closest("button[data-act]"); if(!b) return;
+  const {act,id,uid}=b.dataset;
+  if(act==="join") clanRpc("join_clan",{cid:+id});
+  else if(act==="leave"&&confirm("Leave this clan?")) clanRpc("leave_clan");
+  else if(act==="kick"&&confirm("Remove this member?")) clanRpc("kick_clan_member",{uid});
+  else if(act==="challenge") createGame({invited:uid});
+});
+$("#clanCreate").onclick=async()=>{ if(await clanRpc("create_clan",{p_name:$("#clanName").value,p_tag:$("#clanTag").value})) $("#clanName").value=$("#clanTag").value=""; };
+$("#clanSearch").oninput=loadClans;
 
 /* ---------- boot ---------- */
 (async function boot(){
